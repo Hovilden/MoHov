@@ -214,6 +214,8 @@ export interface AppSettings {
   localServerPort: number;
   appearance: AppearanceSettings;
   firstRunDone: boolean;
+  /** Oculta el gatito animado de donaciones. */
+  hideDonationCat: boolean;
 }
 
 export interface AppPathsInfo {

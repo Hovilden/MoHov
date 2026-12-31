@@ -160,14 +160,14 @@ export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
         </div>
       ) : (
         <div className="poster-grid">
-          {filtered.map((item, idx) => (
+          {filtered.map((item) => (
             <PosterCard
               key={item.id}
               item={item}
               progress={latestUnfinishedForMedia(library.progress, item.id)}
               showRating={settings.appearance.showRatings}
               onOpen={openDetail}
-              eager={idx < 12}
+              eager
             />
           ))}
         </div>

@@ -330,6 +330,7 @@ fn run_scan_inner(app: &AppHandle, state: &AppState, fill_missing: bool) -> Resu
             &mut items,
             &settings,
             &state.paths.images_dir,
+            &state.paths.episode_stills_dir,
             &mut episode_cache,
             |p| emit_progress(app, p),
         );
@@ -529,6 +530,7 @@ pub fn complete_metadata(app: &AppHandle) -> Result<ScanResult, String> {
             &mut items,
             &settings,
             &state.paths.images_dir,
+            &state.paths.episode_stills_dir,
             &mut episode_cache,
             |p| emit_progress(app, p),
         );
@@ -835,6 +837,50 @@ pub fn add_online_history(
     let payload = build_payload(&state);
     emit_library(app, &payload);
     Ok(payload)
+}
+
+/// Devuelve la imagen de referencia de un episodio. Si no existe todavía,
+/// extrae un fotograma del punto medio del archivo con libmpv y lo cachea.
+pub fn ensure_episode_still(app: &AppHandle, media_id: &str, episode_id: &str) -> Result<Option<String>, String> {
+    let state = app.state::<AppState>();
+    let (file_path, runtime_min, existing) = {
+        let lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        let item = lib
+            .items
+            .iter()
+            .find(|i| i.id == media_id)
+            .ok_or_else(|| "El título ya no existe en la biblioteca.".to_string())?;
+        let ep = item
+            .episodes
+            .iter()
+            .find(|e| e.id == episode_id)
+            .ok_or_else(|| "El episodio ya no existe en la biblioteca.".to_string())?;
+        (ep.file_path.clone(), ep.runtime_min, ep.still.clone())
+    };
+    if let Some(still) = existing {
+        if Path::new(&still).is_file() {
+            return Ok(Some(still));
+        }
+    }
+    let Some(file) = file_path.filter(|p| Path::new(p).is_file()) else {
+        return Ok(None);
+    };
+    let still = crate::stills::extract_mid_frame(
+        Path::new(&file),
+        runtime_min,
+        &state.paths.episode_stills_dir,
+        episode_id,
+    )?;
+    {
+        let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        if let Some(item) = lib.items.iter_mut().find(|i| i.id == media_id) {
+            if let Some(ep) = item.episodes.iter_mut().find(|e| e.id == episode_id) {
+                ep.still = Some(still.clone());
+            }
+        }
+        let _ = save_library(&state.paths, &lib);
+    }
+    Ok(Some(still))
 }
 
 /// `true` si `target` está estrictamente dentro de `root` (no es la propia raíz).

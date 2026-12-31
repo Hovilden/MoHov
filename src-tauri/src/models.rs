@@ -52,6 +52,9 @@ pub struct ProviderEpisode {
     pub episode: i32,
     pub name: String,
     pub overview: Option<String>,
+    /// URL de una imagen de referencia del episodio (Cinemeta/Metahub o TVmaze).
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -327,6 +330,9 @@ pub struct AppSettings {
     pub local_server_port: u16,
     pub appearance: AppearanceSettings,
     pub first_run_done: bool,
+    /// Oculta el gatito animado de donaciones (se activa desde el propio gatito o Configuración).
+    #[serde(default)]
+    pub hide_donation_cat: bool,
 }
 
 impl Default for AppSettings {
@@ -353,6 +359,7 @@ impl Default for AppSettings {
             local_server_port: 17876,
             appearance: AppearanceSettings::default(),
             first_run_done: false,
+            hide_donation_cat: false,
         }
     }
 }

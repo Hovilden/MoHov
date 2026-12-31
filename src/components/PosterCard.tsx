@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bin, Clapperboard, Play, Star, Tv } from "@keyline-icons/react";
 import { SmartImage } from "./Artwork";
+import { getEpisodeStill } from "../lib/stills";
 import { ActionMenu } from "./ActionMenu";
 import { DeleteMediaDialog } from "./DeleteMediaDialog";
 import { episodeCode, fallbackGradient, formatRemaining, formatTime, mediaCountLabel, progressPercent } from "../lib/format";
@@ -164,19 +165,36 @@ export function LandscapeCard({ item, entry, onOpen }: LandscapeCardProps) {
 export function EpisodeThumb({
   episode,
   seriesTitle,
+  mediaId,
   className,
 }: {
   episode: Episode;
   seriesTitle: string;
+  mediaId?: string;
   className?: string;
 }) {
+  const [still, setStill] = useState<string | null>(episode.still ?? null);
+  useEffect(() => {
+    setStill(episode.still ?? null);
+  }, [episode.still]);
+  useEffect(() => {
+    if (still || !mediaId || !episode.filePath) return;
+    let alive = true;
+    getEpisodeStill(mediaId, episode.id).then((path) => {
+      if (alive && path) setStill(path);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [still, mediaId, episode.id, episode.filePath]);
   const grad = fallbackGradient(`${seriesTitle}-${episode.id}`);
   return (
     <div className={`episode-thumb ${className || ""}`} style={{ background: `linear-gradient(135deg, ${grad.from}, ${grad.to})` }}>
       <SmartImage
-        src={episode.still}
+        src={still}
         alt={`Miniatura de ${episode.title}`}
         className="episode-thumb-img"
+        eager
         fallback={
           <div className="episode-thumb-fallback">
             <span>{episodeCode(episode)}</span>

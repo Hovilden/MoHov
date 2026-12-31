@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { BookOpen, ChevronRight, Clapperboard, CodeXml as Code2, Database, Film, FolderOpen, Globe as Globe2, Heart, History, Layers, CirclePlay as PlayCircle, Server, ShieldCheck, Sparkles, Tv, WandSparkles as Wand2 } from "@keyline-icons/react";
+import { BookOpen, ChevronRight, Clapperboard, CodeXml as Code2, Database, Film, FolderOpen, Gift, Globe as Globe2, Heart, History, Layers, Link, CirclePlay as PlayCircle, Server, ShieldCheck, Sparkles, Tv, WandSparkles as Wand2 } from "@keyline-icons/react";
 import { useApp } from "../AppContext";
 import { api } from "../lib/api";
+import { CREATOR, DONATION_LINKS } from "../lib/donationLinks";
 import { Modal } from "../components/Modal";
 import { BrandMark } from "../components/TitleBar";
 import { formatLongRuntime } from "../lib/format";
 import licensesText from "../assets/THIRD_PARTY_LICENSES.txt?raw";
+import hovildenAvatar from "../assets/hovilden.webp";
 
 const CREDITS: Array<{ name: string; role: string; license: string }> = [
   { name: "Tauri 2", role: "Contenedor nativo, ventana, bandeja y puente IPC", license: "Apache-2.0 / MIT" },
@@ -27,10 +29,13 @@ const CREDITS: Array<{ name: string; role: string; license: string }> = [
 ];
 
 export function AboutView() {
-  const { bootstrap, library, navigate, openSettings, notify } = useApp();
+  const { bootstrap, library, navigate, openSettings, notify, settings, updateSettings } = useApp();
   const stats = library.stats;
   const [licensesOpen, setLicensesOpen] = useState(false);
   const hours = stats.totalRuntimeMin / 60;
+  const openLink = (url: string) => {
+    api.openExternal(url).catch((err) => notify(String(err), "error"));
+  };
 
   return (
     <div className="page about-page">
@@ -45,8 +50,8 @@ export function AboutView() {
             </div>
             <p className="about-tagline">Tu biblioteca. Tu reproductor. Sin cuentas.</p>
             <p className="about-lead">
-              MoHov convierte tus carpetas de películas y series en una biblioteca cinematográfica lista para usar: abre el programa y reproduce. Sin usuarios, sin
-              contraseñas, sin servidores intermedios y sin páginas web disfrazadas de reproductor.
+              MoHov convierte tus carpetas de películas y series en una biblioteca cinematográfica lista para usar: elige tus carpetas, la app identifica cada título,
+              descarga sus portadas y metadatos, y reproduce. Sin usuarios, sin contraseñas, sin servidores intermedios y sin páginas web disfrazadas de reproductor.
             </p>
           </div>
         </div>
@@ -75,6 +80,65 @@ export function AboutView() {
             <Sparkles size={17} />
             <strong>{stats.genres}</strong>
             <span>Géneros</span>
+          </div>
+        </div>
+      </section>
+
+      <section className="about-card about-creator">
+        <img className="about-creator-avatar" src={hovildenAvatar} alt="Hovilden" />
+        <div className="about-creator-text">
+          <span className="about-kicker">Creador</span>
+          <h2>Hovilden</h2>
+          <p>
+            MoHov es un proyecto personal creado y mantenido por <strong>Hovilden</strong>. Nació para convertir tus carpetas de películas y series en una biblioteca
+            bonita y cómoda sin depender de cuentas ni servidores. Si te resulta útil, puedes seguir sus redes o apoyar el proyecto con una donación.
+          </p>
+          <div className="about-social-links">
+            <a
+              className="about-social-link"
+              href={CREATOR.socialUrl}
+              title="Redes de Hovilden"
+              rel="noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                openLink(CREATOR.socialUrl);
+              }}
+            >
+              <Link size={14} />
+              <span>{CREATOR.socialLabel}</span>
+            </a>
+            {DONATION_LINKS.map((link) => (
+              <a
+                key={link.id}
+                className="about-social-link about-donate-link"
+                href={link.url}
+                title={link.title}
+                aria-label={link.title}
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openLink(link.url);
+                }}
+              >
+                <Gift size={14} />
+                <span>{link.label}</span>
+              </a>
+            ))}
+          </div>
+          <div className="about-creator-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void updateSettings({ hideDonationCat: !settings.hideDonationCat })}
+            >
+              <Heart size={14} />
+              {settings.hideDonationCat ? "Mostrar gatito de donaciones" : "Ocultar gatito de donaciones"}
+            </button>
+            <span className="about-creator-note">
+              {settings.hideDonationCat
+                ? "El gatito está desactivado. Puedes volver a mostrarlo cuando quieras."
+                : "El gatito aparece de vez en cuando en una esquina; puedes desactivarlo aquí o desde su menú."}
+            </span>
           </div>
         </div>
       </section>

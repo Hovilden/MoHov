@@ -29,7 +29,7 @@ export function SmartImage({ src, version, alt, className, fallback, eager }: Sm
       alt={alt}
       className={className}
       loading={eager ? "eager" : "lazy"}
-      decoding="async"
+      decoding={eager ? "sync" : "async"}
       draggable={false}
       onError={() => setFailed(true)}
     />

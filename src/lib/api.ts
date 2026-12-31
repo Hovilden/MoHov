@@ -82,6 +82,9 @@ export const api = {
   playerStop: () => invoke<PlayerState>("player_stop"),
   playerDiagnostics: () => invoke<PlayerDiagnostics>("player_diagnostics"),
 
+  ensureEpisodeStill: (mediaId: string, episodeId: string) =>
+    invoke<string | null>("ensure_episode_still", { mediaId, episodeId }),
+  openExternal: (url: string) => invoke<void>("open_external", { url }),
   openDataDir: () => invoke<void>("open_data_dir"),
   openInExplorer: (path: string) => invoke<void>("open_in_explorer", { path }),
   windowShow: () => invoke<void>("window_show"),

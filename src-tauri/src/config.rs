@@ -10,6 +10,7 @@ pub struct Paths {
     pub images_dir: PathBuf,
     pub people_dir: PathBuf,
     pub history_images_dir: PathBuf,
+    pub episode_stills_dir: PathBuf,
     pub shaders_dir: PathBuf,
     pub shader_cache_dir: PathBuf,
     pub logs_dir: PathBuf,
@@ -31,6 +32,7 @@ impl Paths {
         let images_dir = cache_dir.join("images");
         let people_dir = cache_dir.join("people");
         let history_images_dir = cache_dir.join("history");
+        let episode_stills_dir = cache_dir.join("episode-stills");
         let shaders_dir = data_dir.join("shaders");
         let shader_cache_dir = cache_dir.join("shader-cache");
         let logs_dir = data_dir.join("logs");
@@ -46,6 +48,7 @@ impl Paths {
             images_dir,
             people_dir,
             history_images_dir,
+            episode_stills_dir,
             shaders_dir,
             shader_cache_dir,
             logs_dir,
@@ -65,6 +68,7 @@ impl Paths {
             &self.images_dir,
             &self.people_dir,
             &self.history_images_dir,
+            &self.episode_stills_dir,
             &self.shaders_dir,
             &self.shader_cache_dir,
             &self.logs_dir,

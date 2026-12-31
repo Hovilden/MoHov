@@ -921,7 +921,8 @@ fn provider_episodes_from_cinemeta(meta: &Value) -> Vec<ProviderEpisode> {
             .or_else(|| value_str(v, "title"))
             .unwrap_or_default();
         let overview = value_str(v, "overview").or_else(|| value_str(v, "description"));
-        out.push(ProviderEpisode { season, episode, name, overview });
+        let image = value_str(v, "thumbnail").filter(|u| u.starts_with("http"));
+        out.push(ProviderEpisode { season, episode, name, overview, image });
     }
     out.sort_by_key(|e| (e.season, e.episode));
     out.dedup_by_key(|e| (e.season, e.episode));
@@ -975,7 +976,11 @@ fn tvmaze_provider_episodes(client: &Client, item: &MediaItem) -> Result<Vec<Pro
         let overview = value_str(e, "summary").map(|s| {
             crate::util::xml_unescape(&tag.replace_all(&s, " ").to_string().split_whitespace().collect::<Vec<_>>().join(" "))
         });
-        out.push(ProviderEpisode { season, episode: number, name, overview });
+        let image = e
+            .get("image")
+            .and_then(|img| value_str(img, "medium").or_else(|| value_str(img, "original")))
+            .filter(|u| u.starts_with("http"));
+        out.push(ProviderEpisode { season, episode: number, name, overview, image });
     }
     out.sort_by_key(|e| (e.season, e.episode));
     Ok(out)
@@ -1096,6 +1101,7 @@ pub fn fill_missing_metadata(
     items: &mut [MediaItem],
     settings: &AppSettings,
     images_dir: &Path,
+    stills_dir: &Path,
     episode_cache: &mut HashMap<String, Vec<ProviderEpisode>>,
     mut on_progress: impl FnMut(ScanProgress),
 ) -> (usize, Vec<String>) {
@@ -1265,7 +1271,87 @@ pub fn fill_missing_metadata(
         }
     }
 
-    if total > 0 || has_absolute_series || fetched_generic {
+    // Imágenes de referencia de episodios: se intenta primero la URL del
+    // proveedor (Cinemeta/Metahub o TVmaze) y se guarda en cache/episode-stills.
+    // Los episodios que se queden sin imagen se resolverán al vuelo con un
+    // fotograma del punto medio (ver stills.rs y el comando ensure_episode_still).
+    let stills_needed: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.kind == MediaKind::Series
+                && item
+                    .episodes
+                    .iter()
+                    .any(|e| e.still.as_deref().map(|p| !Path::new(p).is_file()).unwrap_or(true))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut downloaded_stills = false;
+    for idx in stills_needed {
+        let title = items[idx].title.clone();
+        let key = episode_cache_key(&items[idx]);
+        let id_key = items[idx].id.clone();
+        let has_provider_images = episode_cache
+            .get(&key)
+            .or_else(|| episode_cache.get(&id_key))
+            .map(|list| list.iter().any(|p| p.image.as_deref().is_some()))
+            .unwrap_or(false);
+        // Cachés antiguas sin campo `image`: se refresca la lista del proveedor.
+        if !has_provider_images {
+            match fetch_series_provider_episodes(&client, &items[idx]) {
+                Ok(list) if list.iter().any(|p| p.image.as_deref().is_some()) => {
+                    episode_cache.insert(key.clone(), list.clone());
+                    episode_cache.insert(id_key.clone(), list);
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    warnings.push(format!("«{}»: no se pudieron obtener imágenes de episodios ({})", title, err));
+                }
+            }
+        }
+        let list = episode_cache
+            .get(&key)
+            .or_else(|| episode_cache.get(&id_key))
+            .cloned()
+            .unwrap_or_default();
+        let missing: Vec<usize> = items[idx]
+            .episodes
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.still.as_deref().map(|p| !Path::new(p).is_file()).unwrap_or(true))
+            .map(|(i, _)| i)
+            .collect();
+        let total_missing = missing.len();
+        for (n, ep_idx) in missing.into_iter().enumerate() {
+            let (season, episode) = {
+                let ep = &items[idx].episodes[ep_idx];
+                (ep.season, ep.episode)
+            };
+            let Some(pe) = list.iter().find(|p| p.season == season && p.episode == episode) else {
+                continue;
+            };
+            let Some(url) = pe.image.as_deref().filter(|u| u.starts_with("http")) else {
+                continue;
+            };
+            on_progress(ScanProgress {
+                stage: "metadata".into(),
+                message: format!("Descargando imágenes de episodios de «{}» ({}/{})…", title, n + 1, total_missing),
+                current: n,
+                total: total_missing,
+                done: false,
+                error: None,
+            });
+            let ep_id = items[idx].episodes[ep_idx].id.clone();
+            if let Some(path) = download_image(&client, url, stills_dir, &ep_id, "still") {
+                items[idx].episodes[ep_idx].still = Some(path);
+                updated += 1;
+                downloaded_stills = true;
+            }
+        }
+    }
+
+    if total > 0 || has_absolute_series || fetched_generic || downloaded_stills {
         on_progress(ScanProgress {
             stage: "metadata".into(),
             message: "Metadatos actualizados".into(),
@@ -1335,6 +1421,7 @@ mod tests {
                 episode: if n <= 2 { n } else { n - 2 },
                 name: format!("Provider {n}"),
                 overview: Some(format!("Sinopsis {n}")),
+                image: None,
             })
             .collect();
         assert!(apply_episode_layout(&mut eps, &provider));

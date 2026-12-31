@@ -369,7 +369,7 @@ export function DetailView() {
                       <div key={ep.id} className={`episode-row ${watched ? "watched" : ""}`}>
                         <button className="episode-main-btn" onClick={() => playItem(detail.id, { episodeId: ep.id })} title={`Reproducir ${episodeCode(ep)}`}>
                           <div className="episode-thumb-wrap">
-                            <EpisodeThumb episode={ep} seriesTitle={detail.title} />
+                            <EpisodeThumb episode={ep} seriesTitle={detail.title} mediaId={detail.id} />
                             <span className="episode-thumb-play">
                               <Play size={16} fill="currentColor" />
                             </span>

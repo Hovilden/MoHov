@@ -22,6 +22,8 @@ import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { Toasts } from "./components/Toasts";
 import { HomeView } from "./views/HomeView";
+import { AdCat } from "./components/cat/AdCat";
+import { preloadLibraryPosters } from "./lib/imageCache";
 import { LibraryView } from "./views/LibraryView";
 import { SearchView } from "./views/SearchView";
 import { HistoryView } from "./views/HistoryView";
@@ -59,6 +61,12 @@ export default function App() {
   useEffect(() => {
     libraryRef.current = library;
   }, [library]);
+
+  // Precarga las portadas en cuanto llega la biblioteca para que las cuadrículas
+  // (Biblioteca, Inicio, Buscar) las muestren de inmediato al entrar.
+  useEffect(() => {
+    if (library?.items?.length) preloadLibraryPosters(library.items);
+  }, [library?.items]);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -478,6 +486,10 @@ export default function App() {
                   {route.name === "settings" && <SettingsView />}
                   {route.name === "about" && <AboutView />}
                 </div>
+                <AdCat
+                  hidden={settings?.hideDonationCat ?? false}
+                  onDisable={() => void updateSettings({ hideDonationCat: true })}
+                />
               </main>
             </div>
           </>

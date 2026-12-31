@@ -3,7 +3,39 @@
 Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [1.1.4] — 31 de diciembre de 2026 (versión actual)
+## [1.1.5] — 31 de diciembre de 2026 (versión actual)
+
+### Imágenes de referencia por episodio
+- `ProviderEpisode` incorpora `image` (URL de la imagen del episodio): se obtiene de `videos[].thumbnail` de **Cinemeta** (`episodes.metahub.space`) y, como respaldo, de `image.medium/original` de **TVmaze**.
+- Durante `fill_missing_metadata`, las series con episodios sin imagen descargan las miniaturas a `cache/episode-stills/<episodeId>/still.jpg` y rellenan `Episode.still`; si la caché de episodios (`cache/series-episodes.json`) es antigua y no tiene URLs de imagen, se refresca automáticamente desde el proveedor.
+- **Shaman King**: los 40 episodios tienen ahora su imagen de referencia (40/40 descargadas de Metahub, JPEG de 780 px, 31–72 KB cada una) y se muestran en la ficha.
+- **Respaldo sin internet**: nuevo módulo `stills.rs` que extrae un fotograma del **punto medio** del episodio con **libmpv** sin ventana ni audio (`vo=image`, `frames=1`, `vo-image-format=jpg`, `hwdec=no`, `audio=no`). El punto se elige de forma pseudoaleatoria estable entre el 42 % y el 58 % de la duración (con reintentos al 25 % y a los 2 s si la duración estimada no coincide). El fotograma se guarda en `cache/episode-stills/<episodeId>/still.jpg`.
+- Nuevo comando `ensure_episode_still(mediaId, episodeId)` y cola en el frontend (`src/lib/stills.ts`, una extracción a la vez): al abrir una serie, los episodios sin imagen la solicitan automáticamente y la muestran al estar lista. Verificado extrayendo el episodio 40 de Shaman King en **185 ms** (JPEG 640×480, 24 KB).
+
+### Portadas de películas instantáneas
+- Al recibir la biblioteca, la app **precarga en segundo plano** todas las portadas (`preloadLibraryPosters` en `src/lib/imageCache.ts`) para que estén en la caché de imágenes del WebView antes de entrar en cualquier sección.
+- `SmartImage` usa `loading="eager"` y `decoding="sync"` cuando la imagen es prioritaria, y en **Películas** todas las tarjetas se renderizan como prioritarias (antes solo las 12 primeras).
+- Medido al entrar en Películas: en el primer fotograma con tarjetas (31 ms) las **42/42** portadas ya estaban cargadas (`complete && naturalWidth > 0`), sin placeholders ni cargas posteriores.
+
+### Sobre MoHov: creador, redes y apoyo
+- Nueva tarjeta **Creador** en Sobre MoHov con el avatar de **Hovilden**, su biografía como autor del proyecto y enlaces a **linktr.ee/hovil**, **Ko-fi** y **PayPal** (mismos enlaces y avatar que Crimson.Hov).
+- Nuevo comando `open_external(url)` que valida que el enlace sea `http`/`https` y lo abre en el navegador del sistema.
+- Botón **«Ocultar gatito de donaciones» / «Mostrar gatito de donaciones»** directamente en la tarjeta del creador.
+
+### Gatito de donaciones animado (estilo Crimson.Hov) con opción de desactivarlo
+- Integrado el gatito animado SVG de Crimson.Hov (`src/components/cat/catSvg.ts`, `catAnim.ts` y `AdCat.tsx`, adaptado a MoHov) en la esquina inferior izquierda o derecha del área de contenido. Aparece la primera vez entre los 12 y 20 s y luego cada 4–8 minutos durante ~9 s; al pasar el ratón se vuelve translúcido para no molestar.
+- El globito incluye saludos en español («Apoya a MoHov», «Ko-fi te espera», «PayPal también»…) y una caja con menú de donación con enlaces a **Ko-fi** (`ko-fi.com/hovilden`) y **PayPal** (`paypal.com/paypalme/hovilden`).
+- **Cómo desactivarlo** (tres formas, todas persistentes):
+  1. Botón **«No volver a mostrar el gatito»** dentro del menú del gatito.
+  2. Botón **«Ocultar gatito de donaciones»** en Sobre MoHov → Creador.
+  3. Interruptor **«Mostrar gatito de donaciones»** en Configuración → Personalización → Interfaz.
+- La preferencia se guarda en `AppSettings.hideDonationCat` (`hide_donation_cat` en Rust, por defecto `false`). El gatito no se muestra mientras hay un modal abierto ni en el reproductor.
+
+### Versión y documentación
+- Versión **1.1.5** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` y Android (`versionName 1.1.5`, `versionCode 6`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados; instalador `MoHov_1.1.5_x64-setup.exe` y APK regenerados.
+
+## [1.1.4] — 31 de diciembre de 2026
 
 ### MoHov como aplicación independiente: Jellyfin es opcional
 - **README, pantalla «Sobre MoHov», Inicio, Configuración y textos del backend** replanteados para presentar MoHov como una biblioteca y reproductor que funciona por sí solo: eliges tus carpetas de medios, la app identifica los títulos, descarga portadas y metadatos y los reproduce. Jellyfin se describe como una integración opcional, no como requisito.

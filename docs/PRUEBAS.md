@@ -51,6 +51,28 @@ Realizadas sobre la app real (WebView2 por CDP + capturas de escritorio Win32 pa
 | Arranque con `--startup` / minimizado | La ventana permanece oculta en la bandeja; el proceso sigue activo |
 | Instalador NSIS y ejecutable release | Instalación silenciosa correcta en `%LOCALAPPDATA%\MoHov` (58,0 MiB); accesos directos, desinstalador y registro de Windows creados; reproduce con Anime4K en release |
 
+## Iteración 7 (versión 1.1.5): miniaturas de episodios, portadas instantáneas, creador y gatito de donaciones
+
+Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor y con los datos del usuario respaldados (`library_iter7_user_backup.json` / `config_iter7_user_backup.json`). La biblioteca final conserva **49 títulos, 66 progresos y 4 fichas de historial**, con los 40 episodios de Shaman King y sus 40 imágenes de referencia.
+
+| Flujo | Resultado |
+| --- | --- |
+| Shaman King: imágenes desde internet | El escaneo renovó `cache/series-episodes.json` con `image` de Cinemeta/Metahub (`https://episodes.metahub.space/tt0367409/1/N/w780.jpg`) y descargó **40/40** miniaturas a `cache/episode-stills/<episodeId>/still.jpg` (JPEG de 780×439 o 780×585 px, entre 31 257 y 71 828 bytes, 40 archivos con hash distinto). `Episode.still` quedó relleno en los 40 episodios. |
+| Shaman King: ficha | En la UI de la ficha, Temporada 1 con 40 filas y **40/40 `.episode-thumb-img` cargadas** (`complete && naturalWidth > 0`). Antes de 1.1.5 todos los episodios mostraban el marcador de código. |
+| Respaldo sin internet (fotograma) | Se borró deliberadamente el `still.jpg` del episodio 40 y se llamó `ensure_episode_still`: en **185 ms** libmpv (`vo=image`, `frames=1`, sin audio ni ventana) generó un JPEG **640×480** (24 327 bytes) en `cache/episode-stills/ep_bd22a628f74d33e0/still.jpg`; la UI lo muestra y la ruta queda guardada en `library.json`. También se verificó el reintento y la cola de una sola extracción en `src/lib/stills.ts`. |
+| Portadas de Películas al instante | Con `preloadLibraryPosters` + `SmartImage` eager/sync + todas las tarjetas de `LibraryView` prioritarias: en debug, a los 31 ms de entrar en Películas ya había **42/42** portadas cargadas; en el release, a los **29 ms** del clic las **42/42** estaban completas (`naturalWidth > 0`), sin placeholders. |
+| Sobre MoHov: creador | La tarjeta muestra el avatar de Hovilden (`src/assets/hovilden.webp`, 6 048 bytes), texto de creador y botones **linktr.ee/hovil** (`https://linktr.ee/hovil`), **Ko-fi** (`https://ko-fi.com/hovilden`) y **PayPal** (`https://www.paypal.com/paypalme/hovilden`). `open_external` abre en el navegador solo URLs http/https; se comprobó que `file:///…` se rechaza con «Solo se pueden abrir enlaces http o https.». Captura actualizada en [`docs/capturas/sobre.png`](capturas/sobre.png). |
+| Gatito de donaciones | Apareció en debug a los ~14 s del arranque (primera visita 12–20 s) en la esquina inferior derecha con su globo y caja de regalo; al pulsar la caja se abrió el menú con «Apoyar a MoHov», enlaces Ko-fi/PayPal y el botón **«No volver a mostrar el gatito»**. El SVG animado y las capas son los de Crimson.Hov adaptados a MoHov. |
+| Desactivar el gatito | El botón **«Ocultar gatito de donaciones»** de Sobre MoHov cambió `hideDonationCat` a `true` en `config.json`, desapareció el gatito y el botón pasó a «Mostrar gatito de donaciones»; al pulsarlo de nuevo volvió a `false`. El mismo ajuste está como interruptor «Mostrar gatito de donaciones» en Configuración → Personalización → Interfaz y como botón dentro del menú del gatito. |
+| Release 1.1.5 | Instalado y comprobado por CDP: versión **1.1.5**, 49 títulos, 66 progresos, 356 episodios, Shaman King con 40/40 miniaturas, historial intacto (Encanto 6, Yu-Gi-Oh! T1 9/T2 8, Ethergalactic 8, Backrooms 7), `hideDonationCat=false`. Pruebas automatizadas: 8/8 frontend y 28/28 Rust. APK Android 1.1.5 (código 6) compilado; se mantiene la limitación conocida de no probarlo en un Android 8+ físico/emulado en esta máquina. |
+
+### Build release verificado (versión 1.1.5, final)
+
+- `MoHov_1.1.5_x64-setup.exe` — 61 787 512 bytes (58,93 MiB), NSIS x64, modo `currentUser`. SHA-256: `8ABB5088AAEB88AFC23031D0AE2F2500FA41B084341201B2FEFDAB447D9C9C84`.
+- `MoHov-android.apk` — 707 026 bytes, `com.mohov.android` **1.1.5 (código 6)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `E83501C9CCF9DE311F16140D7FC60D0B65FA501A1E4CC777542A0E6E0EA0FC51`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 233 856 bytes, versión 1.1.5, SHA-256 `9DFBC3BE231255BAA5C6BFA73B458ECB69C32DE871CCD75A86490C3653A8920B`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 026 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
+- La app quedó cerrada, sin procesos `mohov`.
+
 ## Iteración 6 (versión 1.1.4): app independiente de Jellyfin, ventana de bandeja sin duplicados, episodios multipatrón e historial en mosaico
 
 Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor. Los datos del usuario se respaldaron antes de empezar (`library_iter6_user_backup.json` / `config_iter6_user_backup.json`); la biblioteca final conserva **49 títulos, 66 progresos y 4 fichas de historial** (Yu-Gi-Oh! T1 9 / T2 8, Backrooms 7, Ethergalactic 8 y Encanto 6), con Shaman King ya corregida.
@@ -66,7 +88,7 @@ Pruebas realizadas en la app real (debug y release instalado) sobre el segundo m
 | App independiente de Jellyfin | En el release, Configuración → Biblioteca muestra en orden: **Carpetas de la biblioteca** (y=203), **Metadatos e imágenes automáticos** (y=505) y **Jellyfin (opcional)** al final (y=906). Inicio vacío abre directamente el modal de añadir carpeta; «Sobre MoHov» y el README presentan Jellyfin como integración opcional y explican el flujo completo sin él. |
 | Pruebas automatizadas y build | `npm run check`: 8/8 frontend y tipos OK; `cargo test`: 28/28 Rust. APK Android 1.1.4 (código 5) compilado con Gradle; se mantiene la limitación conocida de no poder probarlo en un Android 8+ físico/emulado en esta máquina. |
 
-### Build release verificado (versión 1.1.4, final)
+### Build release verificado (iteración 6, versión 1.1.4)
 
 - `MoHov_1.1.4_x64-setup.exe` — 61 757 262 bytes (58,90 MiB), NSIS x64, modo `currentUser`. SHA-256: `7CDF71D0C6AF5AA2B7CC6E604BE983469A9C348A730360AD4C6BD8F3E647381C`.
 - `MoHov-android.apk` — 707 026 bytes, `com.mohov.android` **1.1.4 (código 5)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `3ADB2DC05663E460931F05C2616955979446A8FC37913DC82B65CB50E4EF5636`.

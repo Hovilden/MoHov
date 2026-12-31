@@ -13,6 +13,7 @@ mod player;
 mod scanner;
 mod server;
 mod state;
+mod stills;
 mod tray;
 mod util;
 
@@ -78,6 +79,8 @@ fn main() {
             commands::player_diagnostics,
             commands::open_data_dir,
             commands::open_in_explorer,
+            commands::open_external,
+            commands::ensure_episode_still,
             commands::window_show,
             commands::window_hide_to_tray,
             commands::app_quit,

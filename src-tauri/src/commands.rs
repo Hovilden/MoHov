@@ -390,6 +390,26 @@ pub fn open_in_explorer(state: State<'_, AppState>, path: String) -> Result<(), 
 }
 
 #[tauri::command]
+pub async fn ensure_episode_still(
+    app: AppHandle,
+    media_id: String,
+    episode_id: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::ensure_episode_still(&app, &media_id, &episode_id))
+        .await
+        .map_err(|e| format!("No se pudo generar la miniatura: {e}"))?
+}
+
+#[tauri::command]
+pub fn open_external(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Solo se pueden abrir enlaces http o https.".into());
+    }
+    open::that(trimmed).map_err(|e| format!("No se pudo abrir el enlace: {e}"))
+}
+
+#[tauri::command]
 pub fn window_show(app: AppHandle) {
     tray::show_main(&app);
 }

@@ -305,7 +305,7 @@ fn host_destroy(host: isize) {
 /// Cierra libmpv esperando de verdad a que su hilo de reproducción termine.
 /// libmpv2 libera con `mpv_destroy` en su `Drop`, que no espera; aquí se usa
 /// `mpv_terminate_destroy` y se evita la doble liberación con `ManuallyDrop`.
-fn close_mpv(mpv: Mpv) {
+pub(crate) fn close_mpv(mpv: Mpv) {
     let _ = mpv.command("quit", &[]);
     let raw = mpv.ctx.as_ptr();
     let _guard = std::mem::ManuallyDrop::new(mpv);

@@ -66,7 +66,7 @@ export function SettingsView() {
 // ───────────────────────── Personalización ─────────────────────────
 
 function AppearanceTab() {
-  const { settings, updateAppearance, notify } = useApp();
+  const { settings, updateAppearance, updateSettings, notify } = useApp();
   const ap = settings.appearance;
   const [hexInput, setHexInput] = useState(ap.accent);
   useEffect(() => setHexInput(ap.accent), [ap.accent]);
@@ -232,6 +232,12 @@ function AppearanceTab() {
           <Toggle label="Mostrar calificaciones" hint="Muestra la nota sobre las carátulas y en las fichas." checked={ap.showRatings} onChange={(v) => updateAppearance({ showRatings: v })} />
           <Toggle label="Mostrar fondos cinematográficos" hint="Usa las imágenes de fondo en el héroe de Inicio y en los detalles." checked={ap.showBackdrops} onChange={(v) => updateAppearance({ showBackdrops: v })} />
           <Toggle label="Reducir animaciones" hint="Desactiva transiciones y desplazamientos suaves." checked={ap.reduceMotion} onChange={(v) => updateAppearance({ reduceMotion: v })} />
+          <Toggle
+            label="Mostrar gatito de donaciones"
+            hint="Un gatito animado aparece de vez en cuando para invitarte a apoyar MoHov en Ko-fi o PayPal. Desactívalo aquí si prefieres no verlo."
+            checked={!settings.hideDonationCat}
+            onChange={(v) => void updateSettings({ hideDonationCat: !v })}
+          />
           <div className="settings-card-foot">
             <button
               className="btn btn-ghost btn-sm"
