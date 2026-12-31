@@ -1,0 +1,18 @@
+﻿MoHov — Avisos de terceros
+==========================
+
+MoHov es software libre bajo GNU GPL v3.0. Incluye o utiliza los siguientes componentes:
+
+- Tauri 2 / Wry / Tao — Apache-2.0 / MIT
+- React, React DOM — MIT
+- Vite, esbuild, TypeScript — MIT / Apache-2.0
+- Keyline Icons (@keyline-icons/react, https://keylineicons.com) - MIT
+- Manrope (tipografía) — SIL Open Font License 1.1 (ver licenses/Manrope-OFL.txt)
+- libmpv / mpv — LGPL-2.1+ / GPL; libmpv-2.dll distribuido con su licencia LGPL (ver licenses/libmpv-LICENSE.LGPL). El motor mpv se usa como biblioteca dinámica; el código fuente de mpv está en https://github.com/mpv-player/mpv
+- FFmpeg (incluido dentro de libmpv) — LGPL/GPL según compilación
+- Anime4K v4 (bloc97 y colaboradores) — MIT (ver licenses/Anime4K-LICENSE.txt). Shaders incluidos: Anime4K_Clamp_Highlights, Anime4K_Restore_CNN_M, Anime4K_Restore_CNN_VL, Anime4K_Upscale_CNN_x2_M, Anime4K_Upscale_CNN_x2_S, Anime4K_Upscale_CNN_x2_VL, Anime4K_Upscale_Denoise_CNN_x2_M, Anime4K_AutoDownscalePre_x2, Anime4K_AutoDownscalePre_x4. https://github.com/bloc97/Anime4K
+- ArtCNN (Artoriuz / Joao Chrisostomo) — MIT (ver licenses/ArtCNN-LICENSE.txt). Shader incluido: ArtCNN_C4F16_DS.glsl. https://github.com/Artoriuz/ArtCNN
+- KrigBilateral (Shiandow) — LGPL-3.0 (ver licenses/KrigBilateral-HEADER.txt). https://github.com/Shiandow/KrigBilateral
+- Metadatos en línea: Cinemeta / Stremio (https://v3-cinemeta.strem.io), TMDB (opcional, requiere clave del usuario; este producto usa la API de TMDB pero no está avalado ni certificado por TMDB), TVmaze (https://www.tvmaze.com). Tiempos de introducción, resumen y créditos: IntroDB (https://introdb.app, API pública en https://api.introdb.app). Las imágenes y sinopsis pertenecen a sus respectivos titulares.
+- OpenPlayer (AreChen) — referencia de arquitectura de reproducción basada en Rust + libmpv + GPUI. https://github.com/AreChen/OpenPlayer — GPL-3.0.
+- Jellyfin — marca y proyecto de código abierto; MoHov lee la configuración local de Jellyfin pero no está afiliado ni avalado por Jellyfin.

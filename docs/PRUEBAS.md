@@ -1,0 +1,208 @@
+# Pruebas y control de calidad
+
+## Entorno de pruebas
+
+- Windows 11 x64, NVIDIA GeForce GTX 1650 SUPER (4 GB), WebView2.
+- Rust 1.98.1 · Tauri 2.13 · Node 24.21 · Vite 6.4.
+- libmpv 0.42.0 (API 2.6), salida `gpu-next`, decodificación `d3d11va`.
+- Jellyfin 10.11.11 (`C:\ProgramData\Jellyfin\Server`, servidor Hovflix).
+- Biblioteca real: `F:\Movies` (42 películas) y `F:\Series` (6 series, 316 episodios).
+
+## Pruebas automatizadas
+
+| Suite | Comando | Resultado |
+| --- | --- | --- |
+| Backend Rust | `cargo test` (en `src-tauri`) | **26/26** |
+| Frontend | `npm test` | **8/8** |
+| Tipos + build frontend | `npm run build` | OK (tsc + Vite) |
+| Compilación backend | `cargo check` / `cargo build` | OK, sin advertencias |
+
+Cobertura Rust: normalización de títulos, parseo de años (`Blade Runner 2049 (2017)` → 2017), códigos de episodio (`S01E02`, `T01-E03`, `1x02`, `Episodio 7`, `Serie - 001`), directorios de temporada, limpieza de títulos de episodio, IDs estables, arte local en carpetas de uno y varios títulos, escaneo de películas/series, siembra desde snapshot de Jellyfin, preservación de metadatos enriquecidos, detección de numeración absoluta de episodios, remapeo a temporadas/episodios reales conservando títulos locales, historial por temporadas, conservación de calificaciones al borrar, películas no vistas al borrar, calificación limitada a 10 (redondeo a 0,5 y valores fuera de rango), parseo de rangos de IntroDB, parseo de `Range` HTTP y decodificación porcentual, presets y cadenas de shaders, sanitización de colores y argumentos de arranque.
+
+Cobertura frontend: normalización y búsqueda local (título, género, año, sinopsis, orden por relevancia), ordenamientos, formatos de duración/tiempo/bytes/resolución/estrellas (`/ 10`), episodio siguiente y anterior, último episodio de temporada, reanudación, «Continuar viendo», perfiles y paleta de acentos.
+
+## Pruebas funcionales de extremo a extremo
+
+Realizadas sobre la app real (WebView2 por CDP + capturas de escritorio Win32 para verificar la superficie nativa de video).
+
+| Flujo | Resultado |
+| --- | --- |
+| Primer arranque: detectar Jellyfin, añadir `F:\Movies` y `F:\Series`, importar snapshot y arte | 48 títulos (42 películas + 6 series), 316 episodios, 144 imágenes en caché, 0 avisos |
+| Reescaneo posterior | Conserva títulos, arte y progreso; no duplica elementos |
+| Títulos y geometría de la interfaz (Inicio, Biblioteca, Buscar, Detalle, Configuración, Sobre MoHov) | Sin desbordes ni errores de consola; 1320×840 y pantalla completa 1920×1080 |
+| Búsqueda local («backrooms», «terror», «1982», «sótano») | Coincidencias correctas y ordenadas |
+| Búsqueda en línea («interstellar», «grav…», «backrooms») | Resultados de Cinemeta con portadas remotas; ficha online en modal |
+| Añadir carpeta temporal con `Interstellar (2014).mp4` sin metadatos | Identificado como Interstellar (2014), `metadataSource=cinemeta`, póster WebP, fondo JPG y logo PNG descargados; contador de carpeta = 1 |
+| Quitar carpeta | 48 títulos, carpeta eliminada, progreso huérfano limpiado, archivo original intacto |
+| Aplicar coincidencia online | Actualiza metadatos, arte y versión de arte |
+| Reproducir Yu-Gi-Oh! T1 E1 | Video nativo visible dentro de la ventana; 24 fps, 0 caídas sostenidas; `gpu-next`, `d3d11va`, 640×360 |
+| Preset Automático en anime | Resuelve `anime_fast`; 6 shaders activos; panel de mejora dentro del pie redimensiona el video sin taparlo |
+| Cambiar a Anime4K Máxima | 6 shaders HQ activos, 24 fps; caídas solo durante la compilación inicial |
+| Pulsar `E` | Alterna a Original (0 shaders) y muestra aviso; la superficie nativa se mantiene sincronizada |
+| Pausa, seek ±10 s, volumen ±5, silencio, pantalla completa y salida con Esc | Estado del reproductor correcto en todos los casos |
+| Arrastrar y hacer clic en la barra de progreso | Salto al 50 % exacto y al 74 % tras arrastre |
+| Pista de audio y subtítulos | Cambio a Inglés y vuelta a Español; pista externa `_Track05.srt` disponible |
+| Subtítulos automáticos en Backrooms | Selecciona «Español · SUBRIP» incrustado en lugar de la pista externa sin idioma |
+| Fin de episodio | Marca E1 como vista, muestra pantalla de fin, cuenta atrás de 6 s y auto-reproduce E2 |
+| Volver a detalles | E1 marcada como vista; botón principal «Continuar T1 E2»; barra de «Continuar viendo» en Inicio |
+| Cerrar ventana durante reproducción | Proceso vivo en bandeja, reproducción pausada y progreso guardado; al remostrar sigue pausado |
+| Diagnóstico del motor | Modal visible (superficie oculta temporalmente), datos en vivo; al cerrar, el video vuelve |
+| Personalización | Tema claro + perfil Amethyst + acento verde aplicado al instante y persistido; contraste correcto en Inicio, Configuración y Buscar |
+| Arranque con `--startup` / minimizado | La ventana permanece oculta en la bandeja; el proceso sigue activo |
+| Instalador NSIS y ejecutable release | Instalación silenciosa correcta en `%LOCALAPPDATA%\MoHov` (58,0 MiB); accesos directos, desinstalador y registro de Windows creados; reproduce con Anime4K en release |
+
+## Iteración 5 (versión 1.1.3): historial por búsqueda web, banner sin borde brillante y bandeja ligera
+
+Pruebas realizadas en la app real (debug y release instalado) en el **segundo monitor** y con el **audio silenciado** cuando hubo reproducción. Los datos del usuario se respaldaron antes de empezar (`library_iter5_user_backup.json` / `config_iter5_user_backup.json`) y se restauraron exactamente al terminar: 47 títulos, 66 progresos y 3 fichas (Yu-Gi-Oh! con T1 9 y T2 8 —estado que ya tenía el usuario al iniciar—, Backrooms 7 y Ethergalactic 8). Las pruebas de alta web usaron «Encanto» como dato QA temporal, eliminado después junto con su póster.
+
+| Flujo | Resultado |
+| --- | --- |
+| Historial: abrir «Añadir película» | Modal con campo de búsqueda, botón **Buscar** y texto de ayuda; ya no existe el formulario de título/año/póster local ni el selector de archivos. |
+| Historial: buscar «Encanto» | `searchOnline("Encanto", "movie")` devolvió 10 películas; la lista muestra póster remoto, título y año; la primera es **Encanto** (2021). Funcionó igual en debug y en el release instalado. |
+| Historial: elegir resultado | Al pulsar **Encanto (2021)** se consultó Cinemeta, se creó la ficha `hs_bbdfcde0cbc51859` (`manual=true`, `watched=true`, `deleted=true`, `kind=movie`, año 2021) y se descargó el póster a `cache/history/hs_bbdfcde0cbc51859/poster.webp` (98 230 bytes). El modal mostró «AÑADIDA AL HISTORIAL», «Póster descargado», el póster local y 10 estrellas. |
+| Historial: calificar tras añadir | En debug se pulsó la estrella 9 → `rating=9.0` guardado; en release la estrella 8 → `rating=8.0` guardado. El estado se reflejó en `library.json` y en el Historial. |
+| Historial: elegir de nuevo la misma película | Volver con **Elegir otra** y seleccionar otra vez Encanto no duplicó la ficha (4 entradas totales, una sola Encanto), conservó `rating=9.0` y el póster existente. |
+| Historial: estados de UI | Búsqueda con menos de 2 letras muestra aviso; resultados vacíos muestran «No se encontraron películas…»; el estado de carga usa spinner; los errores de red muestran `inline-error` con **Reintentar** y **Elegir otra**. |
+| Banner: causa y corrección | Antes: durante los fotogramas a 40–90 ms el borde superior del banner medía ~116 px de brillo frente a ~70–72 del interior (línea de 1 px en WebView2 por animar `opacity`/`transform` del `.detail-hero` con `overflow:hidden` + `border-radius`). Después: `.detail-hero` y `.detail-backdrop-img` sin animación (`transform: none`); a 40 ms el borde mide 50–52 (más oscuro que el interior, sin brillo), a 90 ms todo el borde es 72 uniforme. Verificado en frames de debug y release (`anim5`, `anim6`). |
+| Banner: contenido | `.detail-hero-content` aparece con `detailRise` (0,34 s) y `.detail-columns` con 0,08 s de retardo; sin `filter`, sin `blur`, sin `::after`; el marco redondeado queda limpio desde el primer fotograma. |
+| Memoria: release visible | 7 procesos (mohov + 6 de WebView2), 533,87 MB de working set total (454,66 MB privados), 211 hilos, 3 676 handles. |
+| Memoria: release oculto en bandeja | Tras `window_hide_to_tray`: **1 solo proceso `mohov.exe`**, **2,15 MB de working set**, 22,74 MB privados, 29 hilos, 430 handles, 0 procesos hijos `msedgewebview2.exe`; el puerto CDP se cierra. El icono de bandeja mantiene la app viva. |
+| Memoria: arranque minimizado en release | Con `startMinimized=true` y sin `MOHOV_FORCE_SHOW`: 1 proceso `mohov.exe`, **1,5 MB de working set**, 18,03 MB privados, 0 procesos WebView2 (no se crea la ventana). |
+| Volver desde la bandeja / instancia única | Lanzar una segunda instancia con la app oculta: el segundo proceso sale (`HasExited=True`), queda 1 proceso, se recrea la ventana visible y `bootstrap` responde 1.1.3 con los datos intactos. En debug se comprobó además que el callback de instancia única se difiere a otro hilo (sin él la nueva WebView quedaba en `about:blank`). |
+| Datos tras ocultar/volver | `library.json` conserva 47 ítems, 66 progresos y las 3 fichas; `config.json` conserva `defaultEnhancement="off"`, `seriesEnhancements={Yu-Gi-Oh!: anime_fast}`, `startMinimized=true`, `closeToTray=true`, `localServerEnabled=false`, volumen 42 y sin claves `autoSkip*`. |
+| Restauración final | Se restauraron los respaldos de inicio de iteración, se eliminó la caché `cache/history/hs_bbdfcde0cbc51859` y la app quedó cerrada, sin procesos `mohov` en ejecución. |
+
+### Build release verificado (versión 1.1.3, final)
+
+- `MoHov_1.1.3_x64-setup.exe` — 61 738 266 bytes (58,88 MiB), NSIS x64, modo `currentUser`. SHA-256: `AD5ED3945F6796635105D8BCE1D7FA0B7CD10B0022B5448B437540B0D9B31674`.
+- `MoHov-android.apk` — 707 026 bytes, firmado con la clave de depuración, `com.mohov.android` **1.1.3 (código 4)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `8582F439FD7257632CF96E38C13DBD67D401F445D1D93F81DC929746AF6D1F03`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 122 240 bytes, versión de archivo y producto 1.1.3, SHA-256 `74FA259FBC55BD4295F6F9802D4346EE2C448856F9A4C4BF5D4D43532F57B63B`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 026 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
+- Release instalado comprobado por CDP (ventana en el segundo monitor): versión **1.1.3**, 47 títulos, 66 progresos, historial con Yu-Gi-Oh! (T1 9, T2 8), Ethergalactic 8 y Backrooms 7; `defaultEnhancement=off`, `seriesEnhancements={Yu-Gi-Oh!: anime_fast}`. Se probó la búsqueda web de «Encanto» con descarga de póster y calificación 8 en el release; después se restauró el respaldo y se capturó el Historial final en [`docs/capturas/historial.png`](capturas/historial.png) y el modal de alta con [`docs/capturas/historial-buscar.png`](capturas/historial-buscar.png).
+- Pruebas automatizadas: `npm run check` → 8/8 frontend y tipos OK; `cargo test` → 26/26 Rust. APK Android compilado con Gradle (`BUILD SUCCESSFUL`); se mantiene la limitación ya conocida de no poder ejecutarse en un Android 8+ físico/emulado en esta máquina.
+
+## Iteración 4 (versión 1.1.2): 10 estrellas, historial manual, seek estable, saltos manuales, mejora por serie y memoria
+
+Pruebas realizadas en la app real (debug y release instalado) sobre el **segundo monitor** (ventana en 2040,-1000, 1320×840) y con el **audio silenciado** (`player_set_muted` cada 15–20 ms). Los datos reales del usuario se respaldaron antes de empezar y se restauraron al terminar (47 títulos, 66 progresos, 3 fichas de historial); las pruebas de alta manual usaron títulos QA temporales que después se eliminaron junto con su caché.
+
+| Flujo | Resultado |
+| --- | --- |
+| Calificaciones 0–10 | En el Historial, Ethergalactic y Backrooms muestran 10 estrellas; al pulsar la estrella 8 y la 7 se guardaron `rating=8` y `rating=7` (antes 5 y 4 en escala 0–5). Yu-Gi-Oh muestra 10 estrellas por cada temporada; T1 y T2 quedaron en `8.0` y T3–T5 sin calificar. |
+| Alta manual sin póster | Modal «Añadir película al historial» con título, año y calificación; «Película Perdida QA» (1999, 8 estrellas) se creó con `manual=true`, `watched=true`, `deleted=true`, `kind=movie`, `rating=8` y apareció como «AÑADIDA · Añadida manualmente» sin botón «Ver ficha». |
+| Alta manual con póster | Llamada `add_manual_history("Manual con Póster QA", 2001, posterPath, 9.5)` → póster JPEG copiado a `cache/history/hs_b66dce4672448623/poster.jpg`; ficha con `manual=true` y `rating=9.5`. Directorio QA eliminado al restaurar. |
+| Saltos solo manuales | Yu-Gi-Oh T3 E4 (intro IntroDB 1,8–78,7 s) se reprodujo sin ningún salto automático: a los ~6 s seguía en `position=6,37` con el botón «Saltar introducción» visible; al pulsarlo pasó a `76,9 s`. No existen campos `autoSkip*` en la configuración ni en `bootstrap`. |
+| Barra de progreso sin rebote | Tras el salto, clic en la barra al 70 %: `scrub-fill`/`scrub-thumb` marcaron 70 % desde la primera muestra (0 ms) y avanzaron de forma monótona (70,00 → 70,09 %) durante 1,3 s, sin volver a la posición anterior; `player_get_state` terminó en 896,5 s sobre 1279 s (70,1 %). |
+| Animación de la ficha | `detail-hero` ejecuta `detailHeroIn` (0,48 s), `detail-columns` 0,4 s; `::after` con `display:none`/`content:none` (sin barrido ni filtros). Capturas a 220 ms y tras 1,1 s muestran la entrada rápida y el marco redondeado limpio al terminar. |
+| Fotos del reparto | Ficha de Yu-Gi-Oh: avatares en marcos verticales 56×70 px, radio 16 px, `object-position: 50% 16%`, tarjetas de reparto de mínimo 238 px; las caras quedan completas y ya no en círculo. |
+| Botones laterales del ratón | `mouseup` con `button=3` retrocedió (Películas → Series → Detalle) y `button=4` avanzó (Detalle → Series) manteniendo las pilas `historyRef`/`futureRef`; los eventos de botón 3/4 quedaron marcados `defaultPrevented`. |
+| Clic derecho deshabilitado | `contextmenu` sintético sobre `document.body` quedó `defaultPrevented=true`; la web móvil incluye el mismo bloqueo. |
+| Mejora: Original por defecto | `settings.defaultEnhancement="off"`; Ethergalactic (película) abrió con `requestedEnhancement=off` y `resolvedEnhancement=off` aunque la serie Yu-Gi-Oh tenga preferencia guardada. |
+| Mejora por serie | `seriesEnhancements["sr_51d8ef297410010c"]="anime_fast"`; Yu-Gi-Oh T3 E4 abrió con `requested/resolved=anime_fast`. En debug, cambiar Yu-Gi-Oh a Limpieza/Otra actualizó solo esa entrada y el siguiente episodio de la serie heredó el preset; volver a Original guardó `off` para la serie. |
+| Mejora en película es temporal | Estando en Ethergalactic se eligió Anime4K Máxima: la reproducción pasó a `anime_hq`, pero al salir `defaultEnhancement` siguió en `off` y `seriesEnhancements` no cambió. |
+| Memoria e hilos del reproductor | Caché de demuxer de libmpv en 64 MiB/16 MiB; cierre síncrono con `mpv_terminate_destroy`. Tras 3 ciclos de abrir/cerrar episodios, la memoria privada del proceso volvió a ~42–43 MB a los 5 s (antes quedaba en ~132 MB) y los hilos se estabilizaron; sin sesiones `active` residuales. |
+| Servidor local | `/api/ping` 200; `/app.apk` 200 con 707 026 bytes servido en streaming (`io::copy`); 60 descargas concurrentes del APK completaron 200 OK; el aceptador aplica el límite de 48 conexiones activas (las extra reciben 503) para acotar hilos y memoria. |
+
+## Build release verificado (iteración 4, versión 1.1.2)
+
+- `MoHov_1.1.2_x64-setup.exe` — 61 703 804 bytes (58,85 MiB), NSIS x64, modo `currentUser`. SHA-256: `795869DA5021274DEA9D8B4C45333FC7FCE333613FBC7610441BBD11132560D5`.
+- `MoHov-android.apk` — 707 026 bytes, firmado con la clave de depuración, `com.mohov.android` **1.1.2 (código 3)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `5565E7BBD14823A600A1C3CB834EB1EEFFAA6D6F96C0C226458C0C4C3C76833B`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 064 384 bytes, versión de archivo y producto 1.1.2, SHA-256 `87DCDF6AE20F1006D102BD047645B4A0F6B32F3B4425CCCDFD698F9E7663A071`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 026 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
+- Release instalado comprobado por CDP (ventana en el segundo monitor, audio silenciado): versión **1.1.2**, 47 títulos, **66 progresos** y 3 fichas de historial restauradas: Ethergalactic `8.0`, Backrooms `7.0`, Yu-Gi-Oh con T1 `8.0` y T2 `8.0` (T3–T5 sin calificar), todas con `manual=false`; `defaultEnhancement=off`, `seriesEnhancements={Yu-Gi-Oh: anime_fast}`, sin claves `autoSkip*`, `localServerEnabled=false`, tema oscuro/Rosewood/#8f1418, `startMinimized=true`, volumen 42.
+- En release: Yu-Gi-Oh T3 E4 reprodujo silenciado con `requested/resolved=anime_fast`; Ethergalactic reprodujo con `requested/resolved=off`. Tras las pruebas se detuvo la app y se restauraron de nuevo `library.json` y `config.json` para dejar exactamente los 66 progresos y las calificaciones finales.
+- Captura final del Historial en el release instalado: [`docs/capturas/historial.png`](capturas/historial.png) (10 estrellas, calificaciones 8/7/8 y botón «Añadir película»).
+
+## Build release verificado (iteración 3)
+
+- `MoHov_1.0.0_x64-setup.exe` — 61 710 203 bytes (58,85 MiB), NSIS x64, modo `currentUser`. SHA-256: `C0952BD59FC8509475AECA4A629010135C144481EAEA062DC5DE00489EE5322B`.
+- `MoHov-android.apk` — 706 914 bytes, firmado con la clave de depuración, `com.mohov.android` 1.0.0 (código 1), minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `B043B8F98A6A3D7479A8600EBC50A3E8A802633CF35398ABE5FE37EEF5A25BA0`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 019 840 bytes), `libmpv-2.dll` (125,8 MB), `MoHov-android.apk`, `THIRD_PARTY_LICENSES.txt` (Keyline Icons + IntroDB), `uninstall.exe`, accesos directos en Escritorio y Menú Inicio.
+- `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\MoHov` = `"%LOCALAPPDATA%\MoHov\mohov.exe" --startup`.
+- Release instalado comprobado por CDP (ventana en el segundo monitor y audio silenciado): 48 títulos, 42 películas, 6 series, 316 episodios; Yu-Gi-Oh! con 224 episodios en 5 temporadas; 6 progresos del usuario conservados (5 de Yu-Gi-Oh! + Backrooms), historial vacío, tema oscuro/Rosewood/#8f1418, `defaultEnhancement=auto`, saltos IntroDB activados, servidor local detenido.
+- En release: servidor local en 17876 → `/api/ping` 200, `/app.apk` 200 con el APK incluido (706 914 bytes en la build final), `/stream/e` `Range` 206 y 1024 bytes (verificado con `curl`); `userSelect=none`; Yu-Gi-Oh! T2 E14 reproducido silenciado con `anime_fast`, controles flotantes con episodio anterior/siguiente visibles. Última compilación verificada arrancando el release instalado con los datos restaurados (48 títulos, historial vacío, 6 progresos, `defaultEnhancement=auto`, servidor apagado).
+- Capturas finales tomadas del ejecutable release instalado en [`docs/capturas`](capturas): `inicio`, `detalle`, `reproductor`, `buscar`, `personalizacion`, `servidor-local`, `historial` y `sobre`. Tras las pruebas se restauraron los datos del usuario (progresos, historial vacío, ajustes).
+
+## Bugs encontrados y corregidos durante el desarrollo
+
+| Bug | Causa | Corrección |
+| --- | --- | --- |
+| Indicador «Escaneando…» quedaba fijo tras terminar | El timeout comparaba el estado con el objeto del evento `done`, que nunca se guardaba | Limpiar `scanProgress` inmediatamente al recibir `done` |
+| Nav/tabs activos con rojo sólido demasiado intenso | `theme.ts` escribía un color opaco en `--accent-soft` | Usar `rgba(accent, 0.16)` como en Crimson.Hov |
+| `Blade Runner 2049 (2017)` se detectaba como año 2049 | La primera coincidencia de año capturaba el número del título | Priorizar el año entre paréntesis y, si no, el último año del nombre |
+| Pánico al limpiar títulos de episodios | Índice de corte calculado en bytes fuera de rango | Eliminar el bloque defectuoso y comprobar restos numéricos |
+| `Serie - 001` dejaba el título «001» | El prefijo consumía el guion y el número quedaba suelto | Devolver vacío si solo quedan 1–4 dígitos |
+| `player_open` fallaba con `libmpv Raw(-7)` | `cursor-autohide=never` no es un valor válido en mpv 0.42 | Opciones verificadas una a una; `cursor-autohide` pasa a best-effort |
+| Episodios de Yu-Gi-Oh con títulos incorrectos | Jellyfin interpretó `- 101` como S1E01 | Validar temporada/episodio y remapear por carpeta de serie y número real |
+| Subtítulo externo sin idioma desplazaba al español incrustado | `sub-auto=fuzzy` seleccionaba `_Track05.srt` | Selección posterior a la carga según idiomas preferidos, prefiriendo pistas incrustadas del idioma pedido |
+| Carpeta nueva mostraba 0 títulos y al quitarla dejaba huérfanos | `library_folder_id` quedaba vacío al crear elementos nuevos | Asignar el id de carpeta al crear y podar por id o ruta al eliminar |
+| Búsqueda online devolvía HTTP 404 | URL de Cinemeta incorrecta (`/search/...` en vez de `search=...`) | Corregir la URL del catálogo |
+| «Continuar viendo» no mostraba progreso de 5–15 s | Umbral de 15 s en el frontend | Unificar en 5 s |
+| El panel de mejora habría quedado tapado por el video nativo | Una ventana hija Win32 siempre se dibuja sobre el HTML | Renderizar el panel dentro del pie; el escenario se encoge y el video se redimensiona |
+| El modal de diagnóstico quedaba tapado por el video | Misma causa | Ocultar la superficie mientras el modal está abierto y restaurarla al cerrar |
+| El video no podía quedar detrás de controles HTML con una ventana hija | Una ventana hija Win32 se dibuja siempre sobre el WebView | Ventana principal transparente (`transparent`, `noRedirectionBitmap`) + superficie `WS_POPUP` de nivel superior colocada justo detrás con `SetWindowPos`; los clics llegan al HTML |
+| Episodio avanzado de Yu-Gi-Oh! mal ubicado | Jellyfin asignaba el título del episodio 63 al archivo 163 y dejaba 100–224 sin título | Detectar numeración absoluta en una sola carpeta, consultar la lista real de temporadas/episodios (Cinemeta/TVmaze), cachearla y recolocar cada archivo conservando los títulos locales |
+| «Continuar viendo» seguía mostrando «T1 E63 / Episodio 189» | Las etiquetas de progreso se guardaban con el número antiguo | `build_payload` recalcula la etiqueta con la temporada/episodio actuales; el progreso del usuario conserva su ID y posición |
+| El popover de mejora gráfica se cortaba por abajo | Altura máxima del cuerpo demasiado pequeña para 6 presets + estado actual | Ampliar el popover (600 px), compactar opciones y permitir desplazamiento solo en ventanas bajas |
+| Los botones de vista previa de Configuración se confundían con el fondo | El botón de vidrio había perdido su fondo | Fondo translúcido blanco y separación de 8 px |
+| El servidor local no respondía en `127.0.0.1:8765` aunque el puerto estaba «abierto» | El servidor ADB de Android ocupaba `127.0.0.1:8765`; Windows permitió enlazar `0.0.0.0:8765` pero las conexiones locales iban al otro proceso | Puerto por defecto cambiado a **17876** (configurable en Configuración → Sistema) |
+| En la web móvil, volver del reproductor cerraba también la ficha | El manejador de `popstate` cerraba la ficha si el reproductor ya estaba oculto | Decidir según `history.state` (`detail` → solo cerrar reproductor; `null` → cerrar ambos); verificado con Chromium |
+| El navegador móvil no reproducía solo al pulsar un episodio | Política de autoplay de Chromium sin gesto de usuario | La app Android usa `setMediaPlaybackRequiresUserGesture(false)`; en Chrome el usuario pulsa play en los controles nativos |
+| Barra de desplazamiento clara en la pantalla de fin del reproductor | `overflow-y: auto` sobre el WebView transparente dibujaba la barra clásica | `scrollbar-width: none` + `::-webkit-scrollbar` oculto y tarjeta con `margin: auto` |
+| El popover de mejora podía superar el borde superior en ventanas bajas | Contenido de 6 presets + estado actual más alto que el espacio disponible | Opciones compactas, ancho 600 px y cuerpo con altura máxima relativa a la ventana |
+| La mejora elegida no se conservaba al cambiar de episodio | El siguiente episodio usaba `prev.enhancement` aunque el usuario cambiara el preset | Persistir en `defaultEnhancement` desde el popover, actualizar la petición activa y usar `requestedEnhancement` al encadenar episodios; `E` no sobrescribe el preset |
+| El episodio anterior no existía | Solo se implementó `getNextEpisode` | Añadido `getPreviousEpisode`, botón ‹ y `Re Pág`, reanudando el episodio destino |
+| Eliminar un título en reproducción podía bloquear archivos | No se detenía libmpv antes de borrar | `delete_media` detiene el reproductor si el título está activo y valida rutas dentro de la biblioteca |
+
+## Iteración 3: historial, calificaciones, borrado, saltos automáticos, Android y pulido
+
+Pruebas realizadas en la app real (debug y release instalado) usando una biblioteca QA temporal con copias de videos y pósters (nunca se borraron medios reales del usuario). El audio de todas las reproducciones de prueba se silenció (API `player_set_muted`, `--mute-audio` y `v.muted`), y las ventanas de prueba se colocaron en el **segundo monitor** para no interferir con la pantalla principal.
+
+| Flujo | Resultado |
+| --- | --- |
+| Sin selección de texto | `getComputedStyle(document.body).userSelect = "none"`; los `input` mantienen `user-select: text` |
+| Animación de entrada de la ficha | `detail-hero` ejecuta `detailHeroIn` (0.9 s) con animaciones escalonadas para fondo, barrido de luz, póster, título, texto y columnas; respeta movimiento reducido |
+| Menú de tres puntos | Visible al pasar el ratón (siempre en táctil) en tarjetas de póster, «Continuar viendo» y en la ficha; el menú se abre en portal y no se recorta en carruseles |
+| Borrar película no vista | Modal de confirmación → carpeta de la película eliminada del disco, título fuera de la biblioteca, entrada en Historial con `watched=false`, póster copiado a `cache/history/<id>/poster.jpg` y toast de confirmación |
+| Calificar película al terminar | «Pelicula QA Vista» reproducida silenciada y llevada al final → pantalla de fin con «¿Qué te pareció la película?» y selector 0–5 estrellas; al pulsar 4 estrellas se guardó `rating=4`, `watched=true` y el Historial se actualizó |
+| Borrar película vista | Desde los tres puntos de la ficha → carpeta eliminada; la entrada del Historial conserva `watched=true`, `rating=4` y su póster |
+| Serie: borrado y historial por temporadas | «Serie QA» (2 episodios en T1) eliminada con su carpeta; una única ficha con `seasons=[{season:1, episodesTotal:2, episodesWatched:0, watched:false}]`, sin entradas por episodio |
+| Calificación de temporada | Yu-Gi-Oh! T2 E48 (final de temporada) → pantalla de fin con «¿Qué te pareció la Temporada 2?», sin cuenta atrás automática y con botón «Siguiente episodio» (T3 E1); 5 estrellas guardadas en la temporada 2 de la ficha única de la serie |
+| Historial: filtros y quitar | Filtros Todos/Vistos/No vistos/Eliminados con contadores; estrellas editables; «Quitar del historial» pide confirmación, elimina la entrada y borra su carpeta de imagen |
+| Episodio anterior / siguiente | Botones ‹ › y `Re Pág`/`Av Pág`; T2 E1 → T2 E2 → atrás a T2 E1, reanudando la posición guardada del episodio anterior |
+| Mejora gráfica persistente | Elegir «Anime4K Limpieza» guarda `defaultEnhancement="anime_clean"`; el siguiente episodio (T2 E2) y el anterior vuelven a cargar con `requestedEnhancement=anime_clean` y `resolvedEnhancement=anime_clean`. La tecla `E` apaga/enciende sin cambiar el preset guardado |
+| IntroDB: auto-salto de introducción | Yu-Gi-Oh! T2 E1 (intro 1.8–78.7 s) comenzó en 0 y a los 8 s estaba en 85,1 s; sin datos de outro válidos para la duración del archivo se ignoraron correctamente |
+| IntroDB: botón manual | Retroceder a 30 s mostró «Saltar introducción» y no volvió a saltar solo; pulsarlo llevó la posición a 80,1 s |
+| Servidor local | Activar en puerto 17876 mostró `http://192.168.x.x:17876`; `/api/ping` 200, `/api/library` 42 películas + 6 series (Yu-Gi-Oh 49/48/47/40/40), `/img/m`, `/img/e` JPEG, `/stream/e` con `Range: bytes=0-1023` → 206 `bytes 0-1023/55272175`, rango abierto de 54,77 MB servido íntegro, `/app.apk` 200 (706 742 bytes), ruta inexistente 404 |
+| Web móvil (Chromium headless, 390×844) | 48 tarjetas y 2 «Continuar viendo»; ficha de Yu-Gi-Oh con 5 temporadas y 47 episodios en T3; reproducir T3 E1 → `<video>` listo (readyState 4, duración 1297 s), reproduciendo y avanzando (3,6 s), sin errores; al volver del reproductor sigue la ficha abierta y al volver de la ficha se regresa al inicio; el progreso se sincronizó con el escritorio |
+| App Android (APK) | Gradle 9.9.3 + AGP 9.5.3 + JDK 25 de Android Studio: `assembleRelease` OK (706 914 bytes en la build final, `com.mohov.android`, minSdk 26, targetSdk 34, label MoHov, permisos INTERNET y ACCESS_NETWORK_STATE, tráfico HTTP claro permitido); incluida en el instalador y servida en `/app.apk` |
+| Restauración de datos | Tras las pruebas se restauraron los 5 progresos originales de Yu-Gi-Oh! + el progreso de Backrooms del usuario, historial vacío, tema oscuro/rosewood/#8f1418 y servidor local desactivado |
+
+### Limitaciones de la prueba Android
+
+- El emulador disponible (`Foco_API37`) no pudo arrancar en esta máquina porque no hay hipervisor de Android instalado, y el teléfono físico conectado por ADB es un Huawei con Android 5.1 (API 22), inferior al `minSdk 26` de la app. Por eso el APK se validó con compilación release, lint y `aapt dump badging`, y toda su capa web/streaming se probó en Chromium con emulación móvil; no se ejecutó en un dispositivo Android 8+ real.
+
+## Iteración 2: reproductor flotante, Keyline, fotos de actores y episodios
+
+Comprobaciones realizadas en la app real (debug + release) con CDP y capturas de escritorio:
+
+| Flujo | Resultado |
+| --- | --- |
+| Ventana transparente + superficie de video `WS_POPUP` detrás de la principal | El video se ve a través del WebView2 a pantalla completa (Yu-Gi-Oh! 640×360 y Backrooms 1920×1040), sin recortes ni bandas de la app; los clics llegan al HTML |
+| Auto-ocultado de la interfaz | A los ~3 s de inactividad desaparecen barra superior, barra inferior y cursor; al mover el ratón vuelven con degradados translúcidos |
+| Clic simple / doble clic sobre el video | El clic pausa y muestra el botón central de reanudar; el doble clic entra y sale de pantalla completa manteniendo la superficie alineada |
+| Popovers de audio, subtítulos y mejora gráfica | Flotan sobre el video con vidrio esmerilado; el video no cambia de tamaño. «Mejora gráfica» muestra los 6 presets y el estado actual completo sin cortes |
+| Controles de ventana en el reproductor | Minimizar y restaurar desde bandeja recoloca la superficie y mantiene la reproducción; maximizar/restaurar y cerrar funcionan |
+| Pantalla de fin | Fondo desenfocado, siguiente episodio con cuenta atrás, «Repetir», «Volver a detalles» y «Cancelar reproducción automática»; el autoplay encadena T2 E14 → T2 E15 |
+| Diagnóstico del motor | Modal centrado con `gpu-next`, `d3d11va`, 640×360, 0 cuadros descartados y 6 shaders Anime4K; al cerrar vuelve el video |
+| Yu-Gi-Oh! remapeado | 224 episodios en 49/48/47/40/40, 0 títulos genéricos, 0 sin sinopsis, 0 duplicados; S2 E14 = «La trampa de la venganza, ¡Arrasar! Parásitos», archivo 163 = T4 E19 «Self Destruction», archivo 189 = T5 E5 «Child’s Play». «Continuar viendo» pasa a «T2 E14» |
+| Fotos de actores | Fichas de Yu-Gi-Oh! y Backrooms con avatares circulares (Jellyfin `metadata/People` → `cache/people`); los actores sin foto muestran iniciales |
+| Iconos Keyline | Sin restos de `lucide-react`; todos los componentes usan `@keyline-icons/react` |
+| Estética sin líneas divisorias | Inicio, Biblioteca, Búsqueda, Detalle, Configuración (4 pestañas), Sobre MoHov y reproductor revisados en tema oscuro (perfil Rosewood) y claro |
+
+## Limitaciones conocidas
+
+- MoHov está orientado a **Windows 10/11 x64** (bandeja, autostart y superficie de video usan API Win32).
+- El selector nativo de carpetas (`plugin-dialog`) no se automatizó en las pruebas; la misma ruta se validó mediante `add_library_folder` y el modal permite escribir la ruta manualmente.
+- La búsqueda en línea, la descarga de imágenes y los segmentos de IntroDB requieren internet; sin conexión se conservan los metadatos, imágenes y segmentos ya cacheados. Los saltos solo funcionan en títulos con IMDb ID y datos en IntroDB que encajen con la duración del archivo.
+- El servidor local no usa autenticación: está pensado para tu red Wi-Fi doméstica. Cualquier dispositivo de la misma red puede ver la biblioteca mientras esté activo; se desactiva por defecto y puede pararse en cualquier momento.
+- La app Android requiere Android 8.0 o superior (WebView moderno). Los MP4 H.264/AAC se reproducen directamente; algunos contenedores como MKV pueden no ser compatibles con el `<video>` de Android y la web muestra un aviso. El APK se compiló y validó con Gradle/aapt, pero no se ejecutó en un dispositivo Android 8+ en esta máquina (sin hipervisor para el emulador y el teléfono conectado es Android 5.1).
+- Borrar desde los tres puntos elimina archivos del disco de forma permanente (con confirmación explícita); no hay papelera de reciclaje.
+- Los metadatos en español de títulos nuevos dependen de una clave TMDB opcional; sin ella se usa Cinemeta/TVmaze (inglés). Las fotos de actores se obtienen de Jellyfin, TVmaze o TMDB; si ninguna fuente las tiene se muestran las iniciales.

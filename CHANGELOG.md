@@ -1,0 +1,156 @@
+# Historial de cambios de MoHov
+
+Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
+Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
+
+## [1.1.3] — 31 de diciembre de 2026 (versión actual)
+
+### Historial: añadir películas mediante búsqueda web
+- El botón **«Añadir película»** del Historial ya no pide título, año ni póster a mano: abre un buscador que consulta **Cinemeta** (películas) al pulsar **Buscar** o `Enter`.
+- Los resultados se muestran con póster, título y año; al elegir uno, la app consulta la ficha en línea, **descarga automáticamente el póster** a `cache/history/<id>/poster.<ext>` y crea la ficha con `manual: true`, `watched: true` y `deleted: true`.
+- Tras añadirla se muestran el póster descargado y el selector de **0 a 10 estrellas**; cada cambio de calificación se guarda al instante en el historial.
+- Nuevo comando `add_online_history(onlineId, onlineKind, rating?)`: valida que sea una película (`tt…`), consulta la ficha, descarga el póster (con reintento en tamaño pequeño si falla el mediano) y evita duplicados usando un `id` estable por `onlineId`; si la película ya estaba, conserva su calificación y su póster.
+- La interfaz muestra estados de búsqueda, «sin resultados», carga del póster, error con botón **Reintentar** y **Elegir otra** para volver a los resultados sin repetir la búsqueda.
+- Se retiraron el formulario manual anterior, el selector de archivos para póster y el comando `add_manual_history`; el botón «Añadir película» del estado vacío usa el mismo buscador web.
+
+### Ficha: eliminado el borde brillante del banner al abrir
+- Causa: animar con `opacity` y `transform` el contenedor `.detail-hero` (con `overflow: hidden`, `border-radius` y una imagen de fondo escalada) producía en WebView2 un borde/franja brillante de 1 px en el marco durante los primeros ~100 ms.
+- El banner ahora se pinta **estático** (sin animación en `.detail-hero` ni en `.detail-backdrop-img`, y sin `transform` residual). La entrada se limita al contenido: `.detail-hero-content` y `.detail-columns` aparecen con `detailRise` (0,34 s) solo con opacidad y desplazamiento vertical, más el botón Volver; el resto de la ficha mantiene su carga rápida.
+- Se eliminaron las animaciones `detailHeroIn`, `detailBackdropIn`, `detailPosterIn` y `detailColumnsIn` y el `::after` inactivo. Verificado fotograma a fotograma: desaparece la línea de 116 px de brillo en el borde superior; el borde queda limpio desde el primer fotograma.
+
+### Bandeja: consumo de RAM mínimo al minimizar
+- **La ventana ya no se crea al arrancar en la bandeja**: `tauri.conf.json` usa `create: false` y `setup` solo crea la ventana principal si la app no arranca minimizada. Con `startMinimized`/`--startup` no se inicia WebView2 en absoluto.
+- Al ocultar a la bandeja (`hide_to_tray`, botón Cerrar con «cerrar a bandeja», icono de la bandeja): se guarda el progreso, se detiene libmpv, se oculta la superficie de vídeo y se **destruye la ventana/WebView**; Tauri intenta salir al quedarse sin ventanas, pero `RunEvent::ExitRequested` lo impide mientras `tray_hidden` esté activo y la app no se esté cerrando de verdad.
+- Al volver desde la bandeja o desde una segunda instancia, `show_main` recrea la ventana con la configuración original (`WebviewWindowBuilder::from_config`), restaurando posición/tamaño maximizado con `tauri-plugin-window-state` y recargando la interfaz desde el estado del backend.
+- Los callbacks de bandeja y de instancia única se ejecutan en un hilo aparte para no bloquear el bucle de mensajes de Tauri/WebView2 al crear la ventana (el callback `WM_COPYDATA` de instancia única bloqueaba la carga de la nueva WebView).
+- Tras destruir la WebView se llama `EmptyWorkingSet` sobre el proceso (a los 0,9 s) para recortar el working set; el proceso queda en ~2–3 MB de memoria de trabajo en la bandeja (frente a ~500 MB totales con los procesos de WebView2 vivos).
+- La app sigue siendo de instancia única: abrir de nuevo MoHov abre la ventana de la instancia existente. Al salir desde la bandeja se cierra el servidor local, libmpv y el proceso.
+
+### Versión y documentación
+- Versión **1.1.3** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` y Android (`versionName 1.1.3`, `versionCode 4`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados; instalador `MoHov_1.1.3_x64-setup.exe` y APK regenerados.
+
+## [1.1.2] — 30 de diciembre de 2026
+
+### Calificaciones de 0 a 10 estrellas
+- La escala de calificación sube de 0–5 a **0–10 estrellas** en el reproductor, el Historial y el alta manual.
+- `rate_media` redondea a pasos de 0,5 y limita el valor al rango 0–10; los textos y etiquetas accesibles se actualizaron (`x / 10 estrellas`).
+- El selector de estrellas admite 10 estrellas en una fila, con botón `0` para calificar con cero estrellas y soporte de medias estrellas al mostrar.
+- Se aplicaron las calificaciones solicitadas a los datos: **Backrooms 7**, **Ethergalactic 8** y **Yu-Gi-Oh! temporadas 1 y 2 con 8** (las temporadas con actividad del usuario; el resto quedan sin calificar).
+- La tarjeta de historial se amplió para mostrar con comodidad 10 estrellas también en el resumen por temporadas.
+
+### Historial: añadir películas que ya no tienes
+- Nuevo botón **«Añadir película»** en el Historial (también en el estado vacío).
+- Modal de alta manual con título obligatorio, año opcional (1888–2100), póster opcional elegido con el selector de archivos del sistema y calificación inicial opcional de 0 a 10.
+- Nuevo comando `add_manual_history(title, year, posterPath?, rating?)`: valida los datos, copia la imagen elegida a `cache/history/<id>/` y crea una ficha con `manual: true`, `watched: true` y `deleted: true`.
+- Las fichas manuales muestran la etiqueta **«Añadida»**, el texto «Añadida manualmente» y no ofrecen «Ver ficha»; sus estrellas se pueden cambiar y se pueden quitar del historial como cualquier otra.
+- `HistoryEntry` incorpora el campo `manual` (compatible con historiales anteriores mediante valor por defecto `false`).
+
+### Reproductor: barra de progreso sin rebotes
+- Al hacer clic o arrastrar en la barra, la posición se actualiza de forma **optimista** al instante (la barra salta directo al destino, sin volver atrás).
+- Nuevo `pendingSeekRef` + `reconcilePosition`: durante ~1,8 s las respuestas antiguas del sondeo de mpv que aún traen la posición anterior se ignoran y se mantiene la posición pedida hasta que mpv la alcanza.
+- Si el usuario suelta el arrastre, el pulgar ya no parpadea en la posición vieja.
+- La lógica se aplica a clic en la barra, arrastre, teclas `←`/`→`, botones de ±10 s y saltos de intro/resumen/créditos.
+
+### Saltos de introducción, resumen y créditos solo por el usuario
+- **Eliminado el auto-salto**: ya no se adelanta nada automáticamente al detectar un segmento de IntroDB.
+- Cuando la posición entra en un resumen, introducción, ending o créditos aparece el botón flotante («Saltar resumen», «Saltar introducción», «Saltar créditos finales» / «Saltar créditos») y solo actúa si el usuario hace clic.
+- En películas, «Saltar créditos» sigue marcando la película como vista y abriendo la pantalla de calificación; si no se pulsa, los créditos se reproducen hasta el final.
+- Se eliminaron los interruptores de «salto automático» de Configuración → Reproducción y los campos `auto_skip_*` de la configuración; en su lugar queda una nota explicativa.
+- Se eliminó el efecto de auto-salto y la referencia `autoSkippedRef` del reproductor.
+
+### Animación de entrada a la ficha más rápida y sin marco
+- Animación acortada: la ficha completa termina en ~0,55–0,65 s (antes ~1,3–1,7 s); los elementos secundarios escalonan cada 25 ms.
+- Se eliminaron `filter: brightness/blur`, `mix-blend-mode` y el barrido pseudo-elemental (`::after`) que provocaban el recuadro rectangular alrededor del marco redondeado durante y al final de la animación.
+- Nuevas animaciones limpias basadas solo en opacidad y `transform`: `detailHeroIn` (0,48 s), `detailBackdropIn` (0,6 s), `detailPosterIn` (0,5 s), `detailRise` (0,34 s) y `detailColumnsIn` (0,4 s).
+- `isolation: isolate` en el héroe para mantener recortadas las esquinas redondeadas; se respeta `reduceMotion`.
+
+### Navegación con botones laterales del ratón y sin menú contextual
+- Botón **Atrás** del ratón (botón 3) retrocede en el historial de navegación interno; botón **Adelante** (botón 4) avanza.
+- Nueva pila `futureRef` y función `goForward` en `AppContext`; `navigate` limpia el historial hacia delante, `goBack` y `goForward` lo mantienen.
+- Se bloquean `mousedown`, `mouseup`, `auxclick` y `contextmenu` para los botones laterales, evitando la navegación nativa del WebView.
+- El **menú contextual (clic derecho) queda deshabilitado en toda la interfaz** de escritorio y también en la web móvil.
+
+### Mejora gráfica: Original por defecto y preferencia por serie
+- **Original (`off`) es ahora el preset de fábrica**; ya no se aplica Anime4K automáticamente a ciegas ni se hereda en películas.
+- Nuevo ajuste `series_enhancements` (mapa `id de serie → preset`): si cambias la mejora en el reproductor mientras ves una serie (por ejemplo Yu-Gi-Oh!), se guarda solo para esa serie y se aplica al resto de sus episodios y en sesiones posteriores.
+- En **películas**, el cambio de mejora desde el reproductor es temporal para esa reproducción: no modifica la configuración general ni afecta a otros títulos.
+- La tecla `E` alterna entre Original y la última mejora no-original usada, respetando las mismas reglas (persistente en series, temporal en películas).
+- El modo **Automático** sigue disponible si se elige expresamente, pero ya no es el valor por defecto.
+- Corregido el contagio que hacía que Backrooms apareciera con mejora de anime tras haberla usado en Yu-Gi-Oh!.
+
+### Mejor visualización del elenco
+- Los avatares pasan de círculos de 48 px a **marcos verticales de 56 × 70 px con esquinas redondeadas (16 px)**, pensados para las fotos de perfil 2:3 de Jellyfin/TMDB.
+- `object-fit: cover` con `object-position: 50% 16%`, mostrando mejor la cara y evitando que el recorte circular corte mentón o frente.
+- Tarjetas de reparto un poco más anchas (mínimo 238 px), nombre a 13,5 px y rol a 11,5 px.
+
+### Rendimiento y memoria
+- **Caché de libmpv reducida**: `demuxer-max-bytes` de 256 MiB a **64 MiB** y `demuxer-max-back-bytes` de 64 MiB a **16 MiB** (suficiente para archivos locales; reduce el pico de RAM durante la reproducción).
+- **Servidor local**: las imágenes y el APK se sirven en streaming con `io::copy` en lugar de cargar el archivo completo en memoria; límite de **48 conexiones simultáneas** (las extra reciben HTTP 503) para evitar acumulación de hilos.
+- **Sondeo del reproductor**: 250 ms mientras reproduce y **900 ms en pausa**; se reduce el trabajo de IPC y la creación de objetos cuando el video está detenido.
+- **Fugas corregidas**: listeners `onResized` de Tauri que podían quedar activos si la ventana se cerraba antes de resolverse la promesa (PlayerView y TitleBar) ahora se desuscriben también en ese caso; el temporizador de apariencia de `App.tsx` se limpia al desmontar; se eliminaron referencias y efectos sin uso (`segmentsRef`, `autoSkippedRef`).
+- **Cierre síncrono de libmpv**: al cambiar de episodio o salir del reproductor se llama `mpv_terminate_destroy` (en lugar de confiar en el `Drop` asíncrono de libmpv2, que usa `mpv_destroy`), esperando a que terminen los hilos de reproducción antes de abrir otra sesión; se evita además reemplazar una sesión sin cerrarla.
+
+### Versión, documentación y Android
+- Versión de la app actualizada a **1.1.2** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`; el instalador pasa a `MoHov_1.1.2_x64-setup.exe`.
+- App Android actualizada a `versionName 1.1.2` / `versionCode 3`.
+- Nuevo este `CHANGELOG.md` con todos los cambios acumulados hasta la 1.1.2.
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados con la escala de 10 estrellas, alta manual, saltos solo manuales, navegación con ratón y optimizaciones.
+
+### Pruebas añadidas
+- Backend: calificación limitada a 10 (incluye redondeo a 0,5 y valores fuera de rango), conservación de calificaciones y del estado visto al rever, final de temporada como temporada vista.
+- Frontend: `formatStars` con escala /10.
+
+## [1.1.1] — 30 de diciembre de 2026
+
+### Historial, calificaciones y borrado
+- Nueva vista **Historial** en la barra lateral con filtros Todos / Vistos / No vistos / Eliminados, estadísticas y tarjetas.
+- **Una ficha por título** con una sola imagen copiada a `cache/history/<id>/poster.*`; las series se resumen **por temporadas** (episodios totales, vistos, estado y calificación por temporada), nunca por episodios.
+- Calificación al terminar una película (fin natural o créditos) o al terminar el último episodio de una temporada; sin cuenta atrás automática en esos finales para poder calificar.
+- Estado **Visto / No visto**; al borrar un título no visto se guarda como «No visto»; una temporada se marca vista al completarla o al terminar su último episodio; el historial es acumulativo al rever.
+- Menú de tres puntos (`ActionMenu`) en tarjetas de póster, «Continuar viendo» y ficha; **Borrar del disco** con confirmación explícita, validación de rutas dentro de la biblioteca y borrado de carpeta completa en series.
+- El diálogo de borrado indica qué se eliminará y conserva el póster en el historial antes de borrar.
+
+### Reproductor
+- Botón y teclas **Re Pág / Av Pág** para episodio anterior/siguiente, retomando la posición guardada del episodio destino.
+- La mejora gráfica elegida en el popover se guarda como `defaultEnhancement` y se mantiene entre episodios y sesiones; `E` compara sin sobrescribir el preset guardado.
+- Integración con **IntroDB** (API pública sin clave, caché local): detección de resumen, introducción, ending y créditos; botón flotante para saltarlos.
+- Pantalla de fin con calificación de 0–10 estrellas y guardado en Historial.
+
+### Interfaz y animaciones
+- Texto **no seleccionable** en toda la app (solo campos de escritura).
+- Animación de entrada cinematográfica en la ficha (fondo, póster, título y contenido escalonados) — posteriormente simplificada en 1.1.2.
+- Iconos **Keyline** (`@keyline-icons/react`) en toda la aplicación; retirada de `lucide-react`.
+- Fotos de actores en la ficha desde Jellyfin `metadata/People`, con respaldo de TVmaze/TMDB.
+
+### Servidor local, Wi-Fi y Android
+- **Servidor local** opcional (puerto por defecto 17876, configurable) con web móvil integrada, `/api/ping`, `/api/library`, `/api/progress`, imágenes, streaming con `Range` (`206`/`416`) y descarga `/app.apk`.
+- Web móvil `src-tauri/web/mobile.html`: Continuar viendo, búsqueda, filtros, detalle por temporadas, reproductor `<video>` a pantalla completa, reanudación y sincronización de progreso.
+- App Android (`android/`, Java + WebView, minSdk 26, targetSdk 34): configuración de IP, comprobación `/api/ping`, recuerdo del servidor, botón Atrás (con cierre de overlays), pausa en segundo plano; APK incluido en el instalador.
+
+## [1.1.0] — 29 de diciembre de 2026
+
+### Reproductor cinematográfico flotante
+- Ventana principal transparente y superficie de video propia `WS_POPUP` detrás de la ventana principal; el video ocupa toda la ventana y la interfaz HTML flota encima.
+- Auto-ocultado de controles y cursor tras ~3 s de inactividad mientras reproduce.
+- Clic simple pausa/reanuda; doble clic alterna pantalla completa.
+- Popovers flotantes de audio, subtítulos y mejora gráfica (sin redimensionar el video); barra superior con controles de ventana propios; pantalla de fin y diagnóstico como modal.
+- Atajos de reproductor y persistencia de volumen; se mantienen los presets Anime4K, Cine·Nitidez, Automático y Original.
+
+### Episodios y metadatos
+- Detección de **numeración absoluta** en una única carpeta y remapeo a temporadas/episodios reales con Cinemeta/TVmaze y caché `cache/series-episodes.json`.
+- Yu-Gi-Oh!: 224 episodios repartidos en 5 temporadas (49/48/47/40/40), conservando títulos/sinopsis en español disponibles y completando el resto.
+- Etiquetas de «Continuar viendo» recalculadas con la temporada/episodio actuales.
+- Fotos de reparto copiadas a `cache/people/` y mostradas en la ficha.
+
+### Estética e iconografía
+- Rediseño global sin líneas divisorias: superficies elevadas, radios suaves, tipografía más grande, degradados y sombras; hoja `polish.css`.
+- Sustitución completa de iconos por **Keyline Icons**.
+- Repaso de Configuración, Inicio, Biblioteca, Búsqueda, Detalle, Sobre MoHov y reproductor.
+
+## [1.0.0] — 29 de diciembre de 2026
+
+- Versión inicial de MoHov: biblioteca local (Rust + Tauri 2 + React), lectura en solo lectura de Jellyfin, escaneo de `F:\Movies` y `F:\Series`, metadatos e imágenes automáticos (Cinemeta, TVmaze, TMDB opcional), búsqueda local y online, corrección manual de coincidencias.
+- Reproductor libmpv `gpu-next` con decodificación por hardware, pistas de audio/subtítulos, reanudación, progreso, «Continuar viendo», marcar visto y autoplay.
+- Mejora gráfica Anime4K v4, ArtCNN y KrigBilateral con caché de shaders GPU.
+- Bandeja del sistema, inicio automático con Windows, instancia única, ventana sin bordes, personalización (temas, perfiles, acento) e instalador NSIS.
