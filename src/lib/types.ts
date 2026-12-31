@@ -63,6 +63,9 @@ export interface MediaItem {
   videoCodec?: string | null;
   audioCodec?: string | null;
   episodes: Episode[];
+  /** Colección/saga cuando varias películas comparten carpeta (id y nombre de la carpeta). */
+  collectionId?: string | null;
+  collectionTitle?: string | null;
 }
 
 export interface MediaSummary {
@@ -89,6 +92,9 @@ export interface MediaSummary {
   artVersion: number;
   /** Peso en disco del video (película) o suma de videos (serie), en bytes. */
   fileSize?: number | null;
+  /** Colección/saga cuando varias películas comparten carpeta (id y nombre de la carpeta). */
+  collectionId?: string | null;
+  collectionTitle?: string | null;
 }
 
 export interface ProgressEntry {
@@ -360,6 +366,7 @@ export type Route =
   | { name: "library"; kind?: "movie" | "series" | "all" }
   | { name: "search"; query?: string }
   | { name: "detail"; id: string }
+  | { name: "collection"; id: string }
   | { name: "history" }
   | { name: "settings"; tab?: SettingsTab }
   | { name: "about" }

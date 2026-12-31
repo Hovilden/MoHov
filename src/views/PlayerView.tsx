@@ -1029,7 +1029,7 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
         <>
           <header
             className={`player-top ${chromeHidden ? "is-hidden" : ""}`}
-            data-tauri-drag-region
+            data-tauri-drag-region="deep"
             onDoubleClick={(e) => {
               if ((e.target as HTMLElement).closest("button")) return;
               void getCurrentWindow().toggleMaximize().catch(() => undefined);

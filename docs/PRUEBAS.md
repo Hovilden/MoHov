@@ -6,20 +6,20 @@
 - Rust 1.98.1 · Tauri 2.13 · Node 24.21 · Vite 6.4.
 - libmpv 0.42.0 (API 2.6), salida `gpu-next`, decodificación `d3d11va`.
 - Jellyfin 10.11.11 (`C:\ProgramData\Jellyfin\Server`, servidor Hovflix).
-- Biblioteca real: `F:\Movies` (42 películas) y `F:\Series` (6 series, 316 episodios).
+- Biblioteca real: `F:\Movies` (42 películas; incluye las sagas en carpeta `Crepúsculo` con 5 películas e `IT` con 2) y `F:\Series` (7 series, 380 episodios).
 
 ## Pruebas automatizadas
 
 | Suite | Comando | Resultado |
 | --- | --- | --- |
-| Backend Rust | `cargo test` (en `src-tauri`) | **28/28** |
-| Frontend | `npm test` | **8/8** |
+| Backend Rust | `cargo test` (en `src-tauri`) | **29/29** |
+| Frontend | `npm test` | **14/14** |
 | Tipos + build frontend | `npm run build` | OK (tsc + Vite) |
 | Compilación backend | `cargo check` / `cargo build` | OK, sin advertencias |
 
-Cobertura Rust: normalización de títulos, parseo de años (`Blade Runner 2049 (2017)` → 2017), códigos de episodio (`S01E02`, `T01-E03`, `1x02`, `Episodio 7`, `Serie - 001`), directorios de temporada, limpieza de títulos de episodio, IDs estables, arte local en carpetas de uno y varios títulos, escaneo de películas/series, siembra desde snapshot de Jellyfin, preservación de metadatos enriquecidos, detección de numeración absoluta de episodios, remapeo a temporadas/episodios reales conservando títulos locales, historial por temporadas, conservación de calificaciones al borrar, películas no vistas al borrar, calificación limitada a 10 (redondeo a 0,5 y valores fuera de rango), parseo de rangos de IntroDB, parseo de `Range` HTTP y decodificación porcentual, presets y cadenas de shaders, sanitización de colores y argumentos de arranque.
+Cobertura Rust: normalización de títulos, parseo de años (`Blade Runner 2049 (2017)` → 2017), códigos de episodio (`S01E02`, `T01-E03`, `1x02`, `Episodio 7`, `Serie - 001`), directorios de temporada, limpieza de títulos de episodio, IDs estables, arte local en carpetas de uno y varios títulos, escaneo de películas/series, siembra desde snapshot de Jellyfin, preservación de metadatos enriquecidos, detección de numeración absoluta de episodios, remapeo a temporadas/episodios reales conservando títulos locales, **agrupación de películas de una carpeta compartida como colecciones (`groups_shared_movie_folders_as_collections`)**, historial por temporadas, conservación de calificaciones al borrar, películas no vistas al borrar, calificación limitada a 10 (redondeo a 0,5 y valores fuera de rango), parseo de rangos de IntroDB, parseo de `Range` HTTP y decodificación porcentual, presets y cadenas de shaders, sanitización de colores y argumentos de arranque.
 
-Cobertura frontend: normalización y búsqueda local (título, género, año, sinopsis, orden por relevancia), ordenamientos, formatos de duración/tiempo/bytes/resolución/estrellas (`/ 10`), episodio siguiente y anterior, último episodio de temporada, reanudación, «Continuar viendo», perfiles y paleta de acentos.
+Cobertura frontend: normalización y búsqueda local (título, género, año, sinopsis, orden por relevancia), ordenamientos, formatos de duración/tiempo/bytes/resolución/estrellas (`/ 10`), episodio siguiente y anterior, último episodio de temporada, reanudación, «Continuar viendo», perfiles y paleta de acentos, **índice de colecciones (agrupación, orden cronológico, datos derivados, entradas de biblioteca, búsqueda/orden/géneros, progreso de la colección)** y **memoria de navegación (claves de ruta, scroll y temporada)**.
 
 ## Pruebas funcionales de extremo a extremo
 
@@ -73,6 +73,39 @@ Pruebas realizadas en la app real (debug y release instalado) sobre el segundo m
 - `MoHov-android.apk` — 707 030 bytes, `com.mohov.android` **1.1.6 (código 7)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `8B9923FE145F15BDD99CA5443A1452770A852ABC27A08AC4279E9BF86AC1ADCB`.
 - Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 258 432 bytes, versión 1.1.6, SHA-256 `83C24F5F96774DCD64E8BC0BCBB38C3023D4E986E67E5FA52FF2C61FEAD23298`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 030 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
 - La app quedó cerrada, sin procesos `mohov`.
+
+## Iteración 9 (versión 1.1.7): brillo de esquinas, memoria de scroll y temporada, «Visto» grande, temporadas abajo, arrastre en reproducción y colecciones
+
+Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor y con los datos del usuario respaldados (`library_iter9_user_backup.json` / `config_iter9_user_backup.json`). La biblioteca final conserva **49 títulos (42 películas + 7 series), 126 progresos y 4 fichas de historial** (Yu-Gi-Oh! con T1–T3 vistos y parte de T4/T5, Encanto 7, Ethergalactic 8, Backrooms 7), Yu-Gi-Oh! con 224/224 miniaturas y Shaman King con 64/64. Capturas actualizadas en [`docs/capturas/detalle.png`](capturas/detalle.png), [`docs/capturas/inicio.png`](capturas/inicio.png), [`docs/capturas/coleccion.png`](capturas/coleccion.png), [`docs/capturas/temporadas.png`](capturas/temporadas.png) y [`docs/capturas/tooltip-coleccion.png`](capturas/tooltip-coleccion.png).
+
+| Flujo | Resultado |
+| --- | --- |
+| Brillo de esquinas en la ficha | Antes: 26 píxeles de fuga en la esquina superior izquierda de Yu-Gi-Oh! (brillo hasta 59 sobre fondo 18/24; la imagen clara se filtraba bajo el degradado). Con `.detail-backdrop-img` a `inset:2px` y radio 24 px: **0 píxeles de fuga** en las 4 esquinas de Yu-Gi-Oh! y de Crepúsculo: Luna nueva (medido sobre captura CDP; también 0 en la cabecera de colección). |
+| Brillo de esquinas en Inicio | El héroe de Inicio (`.hero-img` + `.hero-gradient`) reproducía el mismo filo (valores 30–38 frente a 17/24). Con `inset:2px` y radio 24 px en `.hero-img`: **0 píxeles de fuga** en las 4 esquinas del héroe. |
+| Volver de un episodio: scroll y temporada | Yu-Gi-Oh!: se elige **Temporada 5**, se baja a `scrollTop=1200`, se reproduce T5 E7 y se pulsa Atrás en el reproductor → la ficha vuelve con `scrollTop=1200` y **Temporada 5** activa en el selector superior e inferior. Otra prueba con T4 y `scrollTop=860` → vuelve a 860 y T4. |
+| Apertura nueva de la ficha | Tras salir a Biblioteca y abrir de nuevo Yu-Gi-Oh! desde la tarjeta: `scrollTop=0` y temporada de «Continuar» (T3 con los datos reales; T4 durante una prueba previa con progreso modificado). `openDetail`/`openCollection` limpian la memoria de esa ruta; Atrás/Esc del reproductor y los botones laterales la conservan. |
+| Volver de una película a su colección | Crepúsculo → Luna nueva → Atrás: la colección vuelve en `scrollTop=150` (su máximo) y con las 5 películas. |
+| Botón «Visto» de episodio | `.episode-check` mide **50×50 px** e icono de **26 px** (antes 34×34 y 18 px), con fondo visible y check verde en episodios vistos. Alternar en T4 E1: `aria-pressed=false` → `true` con clase `is-watched`, chip «Vista» y título «Marcar como no vista» → de vuelta a `false` sin chip. |
+| Botón «Vista / Marcar vista» de película | `.detail-watched-btn` mide **44 px de alto** (icono 19 px; 151 px «Marcar vista», 136 px «Vista»), a la altura del botón principal. En Crepúsculo: Luna nueva, pulsar alterna «Marcar vista» → «Vista» con `.is-watched` y `aria-pressed=true` → «Marcar vista» con `aria-pressed=false`. |
+| Selector de temporadas abajo | Yu-Gi-Oh! muestra 5 pestañas arriba y 5 abajo (`.season-tabs-bottom`, etiqueta «Temporadas»). Desde el fondo de la página (`scrollTop=5846`) se pulsa «Temporada 5» abajo → cambia a T5 E1, la pestaña activa se sincroniza arriba/abajo y la vista se desplaza a la sección de episodios (`scrollTop=482`, sección a 122 px con el contenido a 114 px). |
+| Arrastrar la ventana durante la reproducción | Con un episodio reproduciéndose (T4 E4, silenciado) y la barra superior visible: arrastre real de ratón (Win32 `mouse_event`) desde la barra → la ventana pasa de `(2040,−1000)` a `(1920,−920)`, delta **(−120, +80)**, sin pausar ni detener el video. El clic sobre el video sigue pausando/reanudando (verificado con clic CDP: aparece «Reanudar» y se quita al segundo clic). Doble clic en la barra maximiza (1456×2528) y otro doble clic restaura (1320×840). |
+| Colecciones en el escaneo real | `library.json`: 49 títulos, 126 progresos, 4 fichas de historial. `Crepúsculo` (`col_5faf61b2bd6aaf89`) agrupa 5 películas: Crepúsculo, Luna nueva, Eclipse, Amanecer Parte 1 y Parte 2. `IT` (`col_7fe662ef0a431070`) agrupa 2: It (Eso) e It: Capítulo 2. Ninguna otra carpeta (ni la raíz) forma colección. |
+| Biblioteca e Inicio con colecciones | Biblioteca (Películas): **37 tarjetas** (35 películas sueltas + 2 colecciones), resumen «42 títulos · 2 colecciones»; Crepúsculo e IT aparecen como tarjeta con pósters apilados, insignia «Colección», contador de películas y nota media. En Inicio, el carril «Películas» usa las mismas entradas agrupadas (Crepúsculo visible entre las primeras). |
+| Vista de colección | Al pulsar Crepúsculo se abre la ruta `collection` con título «Crepúsculo» en la barra superior, 5 películas, 2008–2012, nota 6.2, 9.3 GB, carpeta `F:\Movies\Crepúsculo` y las 5 películas en orden cronológico. «Películas» sigue resaltada en la barra lateral. |
+| Tooltip de colección | Al pasar el puntero por la tarjeta aparece `.collection-tip` (300 px) con «Crepúsculo · Colección · 5 películas · 2008–2012», la lista 2008 Crepúsculo / 2009 Luna nueva / 2010 Eclipse / 2011 Amanecer Parte 1 / «y 1 más…» y «9.3 GB en disco». |
+| Búsqueda y progreso individuales | El buscador local sigue encontrando las películas por separado: «crepusculo» devuelve **5 resultados locales** (las 5 películas de la saga); cada una conserva su ficha y «Continuar viendo»/el historial usan los títulos individuales. La tarjeta de colección muestra la barra de progreso de la película empezada más reciente. |
+| Borrado en carpeta compartida (real, sin confirmar) | En Crepúsculo: Luna nueva, el diálogo «Borrar del disco» muestra **«Espacio que se liberará en el disco: 2.0 GB»** y «Borrar y liberar 2.0 GB» para `F:\Movies\Crepúsculo\Crepúsculo-NuevaLuna-2009.mp4` (solo su archivo, no los 9.3 GB de la saga). Se cerró con Cancelar sin borrar nada. |
+| Borrado real en carpeta compartida (QA) | Carpeta temporal `qa_saga\Saga QA` con `Saga QA Alfa (2024).mp4` (1 234 567 bytes) y `Saga QA Beta (2025).mp4` (2 345 678 bytes), añadida como carpeta de biblioteca desde Configuración → Biblioteca: 44 títulos · 3 colecciones; «Saga QA» apareció como colección con 2 películas. El diálogo de Alfa mostró **1.2 MB**; al confirmar, el toast indicó «se liberaron 1.2 MB», Alfa desapareció, **Beta siguió en disco (2 345 678 bytes)**, la colección «Saga QA» desapareció y Beta pasó a mostrarse como película suelta (43 títulos · 2 colecciones). Después se quitó la carpeta QA de la biblioteca (42 películas · 7 series) y se eliminó la carpeta temporal. |
+| Pruebas automatizadas | `npm run check`: tsc OK y **14/14** pruebas de frontend (6 nuevas de colecciones y memoria de navegación). `cargo test`: **29/29** pruebas de Rust (nueva `groups_shared_movie_folders_as_collections`). |
+| Regresión 1.1.6 | Yu-Gi-Oh! conserva 224/224 fotogramas y la auditoría de temporadas; Shaman King 64/64; tooltip de portada individual (`MediaHoverTip`) sin cambios; Historial con pesos y borrado con espacio liberado sin cambios. |
+| Release 1.1.7 | Instalado en `%LOCALAPPDATA%\MoHov` y comprobado por CDP: versión **1.1.7**, 49 títulos, 126 progresos, 4 fichas de historial, 2 colecciones (`Crepúsculo` 5, `IT` 2), Yu-Gi-Oh! 224/224 miniaturas `episodesRemapped=true`, Shaman King 64 episodios. |
+
+### Build release verificado (versión 1.1.7, final)
+
+- `MoHov_1.1.7_x64-setup.exe` — 61 791 183 bytes (58,93 MiB), NSIS x64, modo `currentUser`. SHA-256: `E493B400E15874209C008501062CEEF3E50B6B128E309C85255E21D1D6330218`.
+- `MoHov-android.apk` — 707 026 bytes, `com.mohov.android` **1.1.7 (código 8)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `28179BBEAFE03A8125911A8635398379D476E45DBA4FD38E327C87800C13717E`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 291 200 bytes, versión 1.1.7, SHA-256 `DB6608BE199B7BC4C04D8D3AC5739F30D95FE5313E90291A919EC0D7D7F048C0`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 026 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`. El ejecutable release de `target\release` (18 291 200 bytes) tiene SHA-256 `442D529D5F0342E6ADEA8EC710C1387880B709E804DD9D12404EA81BA86452DE`.
+- La app quedó cerrada, sin procesos `mohov`. Datos finales: 49 títulos, 126 progresos, 4 fichas de historial, 2 colecciones; `config.json` idéntico al respaldo y sin rastros de la prueba QA.
 
 ## Iteración 7 (versión 1.1.5): miniaturas de episodios, portadas instantáneas, creador y gatito de donaciones
 
@@ -271,5 +304,6 @@ Comprobaciones realizadas en la app real (debug + release) con CDP y capturas de
 - La búsqueda en línea, la descarga de imágenes y los segmentos de IntroDB requieren internet; sin conexión se conservan los metadatos, imágenes y segmentos ya cacheados. Los saltos solo funcionan en títulos con IMDb ID y datos en IntroDB que encajen con la duración del archivo.
 - El servidor local no usa autenticación: está pensado para tu red Wi-Fi doméstica. Cualquier dispositivo de la misma red puede ver la biblioteca mientras esté activo; se desactiva por defecto y puede pararse en cualquier momento.
 - La app Android requiere Android 8.0 o superior (WebView moderno). Los MP4 H.264/AAC se reproducen directamente; algunos contenedores como MKV pueden no ser compatibles con el `<video>` de Android y la web muestra un aviso. El APK se compiló y validó con Gradle/aapt, pero no se ejecutó en un dispositivo Android 8+ en esta máquina (sin hipervisor para el emulador y el teléfono conectado es Android 5.1).
+- Las colecciones (sagas) se detectan por **carpeta compartida**: varias películas dentro de la misma subcarpeta se agrupan como una colección (p. ej. `Crepúsculo` o `IT`). Las sagas con cada película en su propia carpeta (p. ej. `La Era de Hielo 1`…`5`) se siguen mostrando como títulos individuales; no se agrupan por parecido de nombre para no unir títulos por error.
 - Borrar desde los tres puntos elimina archivos del disco de forma permanente (con confirmación explícita); no hay papelera de reciclaje.
 - Los metadatos en español de títulos nuevos dependen de una clave TMDB opcional; sin ella se usa Cinemeta/TVmaze (inglés). Las fotos de actores se obtienen de Jellyfin, TVmaze o TMDB; si ninguna fuente las tiene se muestran las iniciales.

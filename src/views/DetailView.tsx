@@ -7,6 +7,7 @@ import { Modal } from "../components/Modal";
 import { ActionMenu } from "../components/ActionMenu";
 import { DeleteMediaDialog } from "../components/DeleteMediaDialog";
 import { EpisodeThumb, PosterFallback } from "../components/PosterCard";
+import { recallSeason, rememberSeason } from "../lib/navigationMemory";
 import {
   episodeCode,
   episodeProgressKey,
@@ -76,6 +77,35 @@ function DetailSkeleton() {
   );
 }
 
+function SeasonTabs({
+  seasons,
+  activeSeason,
+  onSelect,
+  className = "",
+}: {
+  seasons: Array<{ season: number; episodes: Episode[] }>;
+  activeSeason: number;
+  onSelect: (season: number) => void;
+  className?: string;
+}) {
+  return (
+    <div className={`season-tabs ${className}`} role="tablist" aria-label="Temporadas">
+      {seasons.map((s) => (
+        <button
+          key={s.season}
+          role="tab"
+          aria-selected={activeSeason === s.season}
+          className={activeSeason === s.season ? "active" : ""}
+          onClick={() => onSelect(s.season)}
+        >
+          {s.season === 0 ? "Especiales" : `Temporada ${s.season}`}
+          <span>{s.episodes.length}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function DetailView() {
   const { currentRoute, library, settings, goBack, playItem, notify, openDetail, replaceRoute } = useApp();
   const id = currentRoute.name === "detail" ? currentRoute.id : "";
@@ -87,6 +117,7 @@ export function DetailView() {
   const [matchOpen, setMatchOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const seasonInitialized = useRef<string>("");
+  const episodesSectionRef = useRef<HTMLElement>(null);
 
   const loadDetail = useCallback(async () => {
     if (!id) return;
@@ -139,9 +170,12 @@ export function DetailView() {
   useEffect(() => {
     if (!detail || detail.kind !== "series" || !seasons.length) return;
     if (seasonInitialized.current === detail.id) return;
+    const remembered = recallSeason(detail.id);
     const resume = findResumeEpisode(detail.episodes, library.progress);
-    const target = resume?.episode.season ?? seasons[0].season;
-    setSelectedSeason(seasons.some((s) => s.season === target) ? target : seasons[0].season);
+    const fallback = resume?.episode.season ?? seasons[0].season;
+    const target = remembered !== undefined && seasons.some((s) => s.season === remembered) ? remembered : fallback;
+    setSelectedSeason(target);
+    rememberSeason(detail.id, target);
     seasonInitialized.current = detail.id;
   }, [detail, seasons, library.progress]);
 
@@ -201,6 +235,21 @@ export function DetailView() {
       notify(!wasFinished ? "Marcada como vista" : "Marcada como no vista", "success");
     } catch (err) {
       notify(String(err), "error");
+    }
+  };
+
+  const selectSeason = (season: number, scrollToEpisodes = false) => {
+    setSelectedSeason(season);
+    rememberSeason(detail.id, season);
+    if (scrollToEpisodes) {
+      // Desde el selector inferior: llevar la lista de episodios al inicio para ver
+      // la nueva temporada desde su primer episodio.
+      window.requestAnimationFrame(() => {
+        episodesSectionRef.current?.scrollIntoView({
+          behavior: settings.appearance.reduceMotion ? "auto" : "smooth",
+          block: "start",
+        });
+      });
     }
   };
 
@@ -297,8 +346,13 @@ export function DetailView() {
                 </button>
               )}
               {!isSeries && (
-                <button className="btn btn-glass" onClick={toggleMovieWatched} title="Alternar vista">
-                  {movieEntry?.finished ? <CheckCircle2 size={16} /> : <Circle size={16} />}
+                <button
+                  className={`btn btn-glass btn-lg detail-watched-btn ${movieEntry?.finished ? "is-watched" : ""}`}
+                  onClick={toggleMovieWatched}
+                  title="Alternar vista"
+                  aria-pressed={!!movieEntry?.finished}
+                >
+                  {movieEntry?.finished ? <CheckCircle2 size={19} /> : <Circle size={19} />}
                   {movieEntry?.finished ? "Vista" : "Marcar vista"}
                 </button>
               )}
@@ -329,26 +383,13 @@ export function DetailView() {
       <div className="detail-columns">
         <div className="detail-left">
           {isSeries && (
-            <section className="detail-section">
+            <section className="detail-section" ref={episodesSectionRef}>
               <div className="detail-section-head">
                 <h2>
                   <ListVideo size={18} /> Episodios
                 </h2>
                 {seasons.length > 0 && (
-                  <div className="season-tabs" role="tablist" aria-label="Temporadas">
-                    {seasons.map((s) => (
-                      <button
-                        key={s.season}
-                        role="tab"
-                        aria-selected={activeSeason === s.season}
-                        className={activeSeason === s.season ? "active" : ""}
-                        onClick={() => setSelectedSeason(s.season)}
-                      >
-                        {s.season === 0 ? "Especiales" : `Temporada ${s.season}`}
-                        <span>{s.episodes.length}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <SeasonTabs seasons={seasons} activeSeason={activeSeason} onSelect={(season) => selectSeason(season)} />
                 )}
               </div>
               {episodes.length === 0 ? (
@@ -406,12 +447,24 @@ export function DetailView() {
                           onClick={() => toggleWatched(ep, !watched)}
                           title={watched ? "Marcar como no vista" : "Marcar como vista"}
                           aria-label={watched ? `Marcar ${ep.title} como no vista` : `Marcar ${ep.title} como vista`}
+                          aria-pressed={watched}
                         >
-                          {watched ? <CheckCircle2 size={18} /> : <Circle size={18} />}
+                          {watched ? <CheckCircle2 size={26} /> : <Circle size={26} />}
                         </button>
                       </div>
                     );
                   })}
+                </div>
+              )}
+              {seasons.length > 0 && (
+                <div className="season-tabs-bottom-wrap">
+                  <span className="season-tabs-bottom-label">Temporadas</span>
+                  <SeasonTabs
+                    seasons={seasons}
+                    activeSeason={activeSeason}
+                    onSelect={(season) => selectSeason(season, true)}
+                    className="season-tabs-bottom"
+                  />
                 </div>
               )}
             </section>

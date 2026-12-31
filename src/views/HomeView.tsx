@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Clapperboard, Film, FolderPlus, Info, LibraryBig, Play, RefreshCw, Sparkles, Star, Tv } from "@keyline-icons/react";
 import { useApp } from "../AppContext";
 import { SmartImage } from "../components/Artwork";
-import { LandscapeCard, PosterCard } from "../components/PosterCard";
+import { CollectionCard, LandscapeCard, PosterCard } from "../components/PosterCard";
 import { AddFolderModal } from "./SettingsView";
 import {
   continueWatching,
@@ -13,6 +13,13 @@ import {
   latestUnfinishedForMedia,
   mediaCountLabel,
 } from "../lib/format";
+import {
+  buildCollectionIndex,
+  buildEntries,
+  collectionProgress,
+  sortEntries,
+  type LibraryEntry,
+} from "../lib/collections";
 import { pickFeatured } from "../lib/search";
 import type { MediaSummary, ProgressEntry } from "../lib/types";
 
@@ -20,16 +27,20 @@ function Rail({
   title,
   subtitle,
   items,
+  entries,
   progress,
   onOpen,
+  onOpenCollection,
   landscape,
   eagerFirst = false,
 }: {
   title: string;
   subtitle?: string;
-  items: MediaSummary[];
+  items?: MediaSummary[];
+  entries?: LibraryEntry[];
   progress: Record<string, ProgressEntry>;
   onOpen: (id: string) => void;
+  onOpenCollection?: (id: string) => void;
   landscape?: boolean;
   eagerFirst?: boolean;
 }) {
@@ -37,7 +48,7 @@ function Rail({
   const [hover, setHover] = useState(false);
   const { settings } = useApp();
   const smooth = settings.appearance.reduceMotion ? "auto" : "smooth";
-  if (!items.length) return null;
+  if (!entries?.length && !items?.length) return null;
 
   const scroll = (dir: number) => {
     const el = scroller.current;
@@ -62,22 +73,48 @@ function Rail({
         </div>
       </div>
       <div className={`rail ${landscape ? "rail-landscape" : "rail-posters"}`} ref={scroller}>
-        {items.map((item, idx) => {
-          const entry = latestUnfinishedForMedia(progress, item.id);
-          if (landscape && entry) {
-            return <LandscapeCard key={`${item.id}-${entry.episodeId || "m"}`} item={item} entry={entry} onOpen={onOpen} />;
-          }
-          return (
-            <PosterCard
-              key={item.id}
-              item={item}
-              progress={entry}
-              showRating={settings.appearance.showRatings}
-              onOpen={onOpen}
-              eager={eagerFirst && idx < 4}
-            />
-          );
-        })}
+        {entries
+          ? entries.map((entry, idx) => {
+              if (entry.type === "collection") {
+                return (
+                  <CollectionCard
+                    key={entry.collection.id}
+                    collection={entry.collection}
+                    progress={collectionProgress(entry.collection, progress)}
+                    showRating={settings.appearance.showRatings}
+                    onOpen={(id) => onOpenCollection?.(id)}
+                    eager={eagerFirst && idx < 4}
+                  />
+                );
+              }
+              const item = entry.item;
+              return (
+                <PosterCard
+                  key={item.id}
+                  item={item}
+                  progress={latestUnfinishedForMedia(progress, item.id)}
+                  showRating={settings.appearance.showRatings}
+                  onOpen={onOpen}
+                  eager={eagerFirst && idx < 4}
+                />
+              );
+            })
+          : (items ?? []).map((item, idx) => {
+              const entry = latestUnfinishedForMedia(progress, item.id);
+              if (landscape && entry) {
+                return <LandscapeCard key={`${item.id}-${entry.episodeId || "m"}`} item={item} entry={entry} onOpen={onOpen} />;
+              }
+              return (
+                <PosterCard
+                  key={item.id}
+                  item={item}
+                  progress={entry}
+                  showRating={settings.appearance.showRatings}
+                  onOpen={onOpen}
+                  eager={eagerFirst && idx < 4}
+                />
+              );
+            })}
       </div>
     </section>
   );
@@ -138,17 +175,27 @@ function HomeSkeleton({ scanning, message }: { scanning: boolean; message?: stri
 }
 
 export function HomeView() {
-  const { library, settings, openDetail, playItem, navigate, scanning } = useApp();
+  const { library, settings, openDetail, openCollection, playItem, navigate, scanning } = useApp();
   const { items, progress } = library;
 
   const featured = useMemo(() => pickFeatured(items), [items]);
   const continueList = useMemo(() => continueWatching(items, progress), [items, progress]);
+  const collectionIndex = useMemo(() => buildCollectionIndex(items), [items]);
   const movies = useMemo(
     () =>
       items
         .filter((i) => i.kind === "movie")
         .sort((a, b) => b.addedAt - a.addedAt || (b.rating ?? 0) - (a.rating ?? 0)),
     [items],
+  );
+  // Rail de películas: las sagas se muestran como una colección (carpeta con pósters).
+  const movieEntries = useMemo(
+    () =>
+      sortEntries(
+        buildEntries(items, collectionIndex, true).filter((e) => e.type === "collection" || e.item.kind === "movie"),
+        "added",
+      ),
+    [items, collectionIndex],
   );
   const series = useMemo(
     () =>
@@ -273,14 +320,19 @@ export function HomeView() {
 
       <Rail
         title="Películas"
-        subtitle={`${movies.length} títulos en tu colección`}
-        items={movies.slice(0, 18)}
+        subtitle={
+          collectionIndex.collections.length
+            ? `${movies.length} películas · ${collectionIndex.collections.length} ${collectionIndex.collections.length === 1 ? "colección" : "colecciones"}`
+            : `${movies.length} títulos en tu colección`
+        }
+        entries={movieEntries.slice(0, 18)}
         progress={progress}
         onOpen={openDetail}
+        onOpenCollection={openCollection}
         eagerFirst
       />
 
-      {movies.length > 18 && (
+      {movieEntries.length > 18 && (
         <div className="rail-more">
           <button className="btn btn-ghost" onClick={() => navigate({ name: "library", kind: "movie" })}>
             Ver todas las películas <ChevronRight size={15} />

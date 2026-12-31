@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "mohov"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "dirs 6.0.0",
  "libmpv2",

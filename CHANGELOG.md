@@ -3,7 +3,39 @@
 Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [1.1.6] — 31 de diciembre de 2026 (versión actual)
+## [1.1.7] — 31 de diciembre de 2026 (versión actual)
+
+### Ficha de detalle e Inicio: sin brillo en las esquinas de los recuadros
+- Corregido el filo brillante que aparecía en las esquinas redondeadas del banner de la ficha (visible en Yu-Gi-Oh! y en fondos claros) y del héroe de Inicio. La causa era que la imagen de fondo llegaba hasta el mismo borde antialiasado del marco: el degradado oscuro y la imagen se recortaban por separado y dejaban ver parte de la imagen clara justo en la curva.
+- `.detail-backdrop-img` (`views.css`) y `.hero-img` (`components.css`) se dibujan ahora 2 px dentro del marco y con radio 24 px, de modo que su borde nunca coincide con el recorte de `.detail-hero` / `.hero`. Verificado píxel a píxel en las cuatro esquinas de Yu-Gi-Oh!, Crepúsculo: Luna nueva, la cabecera de colección y el héroe de Inicio: 0 píxeles de fuga (antes 26 en la esquina superior izquierda de la ficha y valores de hasta 38 en el héroe).
+
+### Volver del episodio en el mismo punto
+- Nuevo módulo `src/lib/navigationMemory.ts`: guarda la posición de desplazamiento por ruta, la última temporada seleccionada por serie y restaura el scroll en cuanto la vista vuelve a tener altura suficiente (la ficha carga de forma asíncrona).
+- Al entrar a un episodio y volver con el botón Atrás/Esc, la ficha de la serie queda en la **misma temporada** y en el **mismo scroll**; también se conserva al usar los botones laterales del ratón (atrás/adelante) y al volver de una película a su colección. Una apertura nueva desde una tarjeta, búsqueda o historial empieza arriba y en la temporada de «Continuar».
+- La lista de episodios se reancla al inicio de la sección al cambiar de temporada desde el selector inferior.
+
+### Botón «Visto» más grande
+- El botón de visto de cada episodio pasa de 34×34 px con icono de 18 px a **50×50 px con icono de 26 px**, con fondo propio y estado verde cuando el episodio está visto (`.episode-check` en `polish.css`).
+- El botón «Vista / Marcar vista» de las películas usa el tamaño grande del héroe (44 px de alto, icono de 19 px) y se resalta en verde cuando la película está vista.
+
+### Selector de temporadas también abajo
+- El selector de temporadas se repite al final de la lista de episodios (con la etiqueta «Temporadas» y el mismo estado activo), sincronizado con el de arriba. Al pulsar una temporada abajo, la lista cambia y la vista se desplaza al inicio de los episodios para mostrar el primer capítulo de la temporada elegida.
+
+### Arrastrar la ventana durante la reproducción
+- La barra superior flotante del reproductor usa `data-tauri-drag-region="deep"`: se puede arrastrar la ventana desde cualquier punto libre de la barra (título, degradado, zona entre chips) mientras el video sigue reproduciéndose, sin bloquear los botones (volver, mejora, minimizar, maximizar, cerrar) ni el clic para pausar/reanudar. El doble clic sigue maximizando/restaurando.
+
+### Sagas y colecciones
+- Las películas que comparten una misma subcarpeta (distinta de la raíz de la biblioteca) se agrupan como una **colección tipo carpeta**: `Crepúsculo` (5 películas) e `IT` (2 películas) en la biblioteca real. `scanner.rs` calcula `collection_id` (`col_…`) y `collection_title` para cada película; `MediaItem` y `MediaSummary` los guardan (con `#[serde(default)]`, compatibles con bibliotecas anteriores).
+- `src/lib/collections.ts` construye las colecciones (películas ordenadas por año, póster del primer título, rango de años, peso total, nota media, géneros y progreso más reciente).
+- Biblioteca e Inicio muestran una **tarjeta de colección** con pósters apilados, insignia «Colección», número de películas, nota media y barra de progreso del título que estés viendo; su tooltip propio lista las películas y el peso total. La cuadrícula de Biblioteca resume «42 títulos · 2 colecciones».
+- Nueva vista `CollectionView` (ruta `collection`) con cabecera de la saga, la carpeta real, botón «Continuar …» si hay una película a medias y la cuadrícula de sus películas en orden cronológico. Cada película conserva su ficha, búsqueda, progreso, historial y borrado propios: borrar una película de una carpeta compartida no toca las demás (la carpeta solo se elimina si queda vacía); si una colección se queda con una sola película, vuelve a mostrarse como tarjeta individual.
+- El buscador y «Continuar viendo» siguen trabajando con las películas individuales.
+
+### Versión y documentación
+- Versión **1.1.7** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` y Android (`versionName 1.1.7`, `versionCode 8`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados; instalador `MoHov_1.1.7_x64-setup.exe` y APK regenerados.
+
+## [1.1.6] — 31 de diciembre de 2026
 
 ### Yu-Gi-Oh! y miniaturas de episodios corregidas
 - Auditoría de la serie: los 224 archivos están en una sola carpeta con numeración correlativa y el remapeo a 5 temporadas (49 + 48 + 47 + 40 + 40) y los títulos por temporada/episodio son correctos; el problema visible eran las miniaturas: los `*-thumb.jpg` locales de Jellyfin correspondían a episodios equivocados (por ejemplo, el episodio 2 mostraba un cartel de apertura y el 49 una escena de otra saga).

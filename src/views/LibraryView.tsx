@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { ListFilterX as FilterX, FolderPlus, Search, SlidersHorizontal, X } from "@keyline-icons/react";
 import { useApp } from "../AppContext";
-import { PosterCard } from "../components/PosterCard";
+import { CollectionCard, PosterCard } from "../components/PosterCard";
 import { latestUnfinishedForMedia } from "../lib/format";
-import { allGenres, scoreMedia, sortItems, type SortKey } from "../lib/search";
+import {
+  buildCollectionIndex,
+  buildEntries,
+  collectionProgress,
+  entryHasGenre,
+  scoreEntry,
+  sortEntries,
+} from "../lib/collections";
+import { allGenres, type SortKey } from "../lib/search";
 import type { MediaKind } from "../lib/types";
 
 interface LibraryViewProps {
@@ -11,7 +19,7 @@ interface LibraryViewProps {
 }
 
 export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
-  const { library, settings, openDetail, navigate, openSettings } = useApp();
+  const { library, settings, openDetail, openCollection, navigate, openSettings } = useApp();
   const [kind, setKind] = useState<"all" | MediaKind>(initialKind === "all" ? "all" : initialKind);
   const [query, setQuery] = useState("");
   const [genre, setGenre] = useState("");
@@ -22,6 +30,7 @@ export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
   }, [initialKind]);
 
   const items = library.items;
+  const collectionIndex = useMemo(() => buildCollectionIndex(items), [items]);
   const counts = useMemo(
     () => ({
       all: items.length,
@@ -32,19 +41,32 @@ export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
   );
   const genres = useMemo(() => allGenres(items.filter((i) => kind === "all" || i.kind === kind)), [items, kind]);
 
+  // Las sagas (películas que comparten carpeta) se muestran como una colección;
+  // las series o la pestaña «Series» nunca agrupan.
+  const baseEntries = useMemo(() => {
+    const includeCollections = kind !== "series";
+    let entries = buildEntries(items, collectionIndex, includeCollections);
+    if (kind !== "all") {
+      entries = entries.filter((e) => (e.type === "collection" ? kind === "movie" : e.item.kind === kind));
+    }
+    return entries;
+  }, [items, collectionIndex, kind]);
+
   useEffect(() => {
     if (genre && !genres.includes(genre)) setGenre("");
   }, [genres, genre]);
 
   const filtered = useMemo(() => {
-    let arr = items.filter((i) => kind === "all" || i.kind === kind);
-    if (genre) arr = arr.filter((i) => i.genres.some((g) => g.trim() === genre));
+    let arr = baseEntries;
+    if (genre) arr = arr.filter((e) => entryHasGenre(e, genre));
     if (query.trim()) {
       const q = query.trim();
-      arr = arr.filter((i) => scoreMedia(i, q) > 0);
+      arr = arr.filter((e) => scoreEntry(e, q) > 0);
     }
-    return sortItems(arr, sort);
-  }, [items, kind, genre, query, sort]);
+    return sortEntries(arr, sort);
+  }, [baseEntries, genre, query, sort]);
+  const shownTitles = filtered.reduce((n, e) => n + (e.type === "collection" ? e.collection.items.length : 1), 0);
+  const shownCollections = filtered.filter((e) => e.type === "collection").length;
 
   if (!items.length) {
     return (
@@ -120,7 +142,8 @@ export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
 
       <div className="library-summary">
         <span>
-          {filtered.length} {filtered.length === 1 ? "título" : "títulos"}
+          {shownTitles} {shownTitles === 1 ? "título" : "títulos"}
+          {shownCollections > 0 ? ` · ${shownCollections} ${shownCollections === 1 ? "colección" : "colecciones"}` : ""}
           {query || genre ? ` de ${kind === "all" ? counts.all : kind === "movie" ? counts.movie : counts.series}` : ""}
         </span>
         {(query || genre) && (
@@ -160,16 +183,27 @@ export function LibraryView({ initialKind = "all" }: LibraryViewProps) {
         </div>
       ) : (
         <div className="poster-grid">
-          {filtered.map((item) => (
-            <PosterCard
-              key={item.id}
-              item={item}
-              progress={latestUnfinishedForMedia(library.progress, item.id)}
-              showRating={settings.appearance.showRatings}
-              onOpen={openDetail}
-              eager
-            />
-          ))}
+          {filtered.map((entry) =>
+            entry.type === "collection" ? (
+              <CollectionCard
+                key={entry.collection.id}
+                collection={entry.collection}
+                progress={collectionProgress(entry.collection, library.progress)}
+                showRating={settings.appearance.showRatings}
+                onOpen={openCollection}
+                eager
+              />
+            ) : (
+              <PosterCard
+                key={entry.item.id}
+                item={entry.item}
+                progress={latestUnfinishedForMedia(library.progress, entry.item.id)}
+                showRating={settings.appearance.showRatings}
+                onOpen={openDetail}
+                eager
+              />
+            ),
+          )}
         </div>
       )}
     </div>

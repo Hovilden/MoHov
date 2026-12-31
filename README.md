@@ -14,18 +14,18 @@ Construida con **Rust + Tauri 2 + React**, con un reproductor nativo basado en *
 
 | Área | Qué incluye |
 | --- | --- |
-| **Biblioteca local** | Añade tus carpetas de películas, series o mixtas desde Inicio o Configuración → Biblioteca. Escanea películas, series, temporadas y episodios y reconoce múltiples formatos: `T1E1`, `T01-E02`, `S01E02`, `1x02`, `Episodio 7`, `Capítulo 7`, `Ep. 7`, `E07`, `Serie - 01`, `Serie 07`, `[Grupo] Serie - 01 [etiqueta]`, numeración correlativa (`Serie - 001`) y episodios en subcarpetas `Season 1` / `Temporada 1`. |
+| **Biblioteca local** | Añade tus carpetas de películas, series o mixtas desde Inicio o Configuración → Biblioteca. Escanea películas, series, temporadas y episodios y reconoce múltiples formatos: `T1E1`, `T01-E02`, `S01E02`, `1x02`, `Episodio 7`, `Capítulo 7`, `Ep. 7`, `E07`, `Serie - 01`, `Serie 07`, `[Grupo] Serie - 01 [etiqueta]`, numeración correlativa (`Serie - 001`) y episodios en subcarpetas `Season 1` / `Temporada 1`. Las películas que comparten una misma carpeta (sagas como **Crepúsculo** o **IT**) se muestran agrupadas como una **colección tipo carpeta** con pósters apilados, sin perder la ficha individual de cada película. |
 | **Identificación y portadas** | Identifica automáticamente títulos nuevos y descarga pósters, fondos, logos, sinopsis, reparto, géneros y clasificación desde **Cinemeta** y **TVmaze**; con una clave opcional de **TMDB** obtiene los textos en español. No hace falta ninguna otra aplicación instalada. Las series con episodios sin título reciben los nombres y sinopsis del catálogo. Cada episodio muestra una **imagen de referencia**: se descarga la del catálogo (Cinemeta/Metahub o TVmaze) y, si no hay (o si la serie fue remapeada desde numeración absoluta, como Yu-Gi-Oh!), se extrae automáticamente un fotograma del punto medio del propio episodio. Las portadas se precargan para aparecer al instante al entrar en Películas. |
 | **Jellyfin (opcional)** | Si ya usas Jellyfin en este equipo, MoHov puede leer su configuración local en modo de solo lectura, reutilizar sus carpetas de Películas y Series y aprovechar los metadatos e imágenes ya descargados. Si no tienes Jellyfin, no necesitas configurar nada de esto. |
 | **Búsqueda** | Búsqueda local difusa (sin distinguir mayúsculas, acentos ni signos) por título, género, año o sinopsis, y búsqueda en catálogos públicos en línea. |
-| **Reproductor flotante** | El video ocupa toda la ventana en una superficie nativa (**libmpv `gpu-next`**) y la interfaz flota encima en capas translúcidas que se ocultan con la inactividad: clic para pausar, doble clic para pantalla completa, episodio anterior/siguiente, audio/subtítulos/mejora en paneles flotantes, decodificación por hardware (D3D11VA/NVDEC), reanudación y «Continuar viendo». |
+| **Reproductor flotante** | El video ocupa toda la ventana en una superficie nativa (**libmpv `gpu-next`**) y la interfaz flota encima en capas translúcidas que se ocultan con la inactividad: clic para pausar, doble clic para pantalla completa, episodio anterior/siguiente, audio/subtítulos/mejora en paneles flotantes, decodificación por hardware (D3D11VA/NVDEC), reanudación y «Continuar viendo». La barra superior flotante permite **arrastrar la ventana** para moverla mientras el video sigue reproduciéndose. |
 | **Saltos inteligentes** | Detección automática de **introducciones, resúmenes y endings/créditos** con IntroDB (API pública, caché local). El salto **nunca es automático**: aparece un botón flotante («Saltar introducción / resumen / créditos») y solo actúa al pulsarlo. Al pulsar «Saltar créditos» en una película —o al terminar de forma natural— se abre la calificación. |
 | **Mejora gráfica** | Presets **Anime4K v4** (Equilibrado, Máxima, Limpieza), **Cine · Nitidez** (ArtCNN + KrigBilateral), modo **Automático** (Anime4K en animación) y **Original**, que es el ajuste por defecto. Se cambia al instante con la tecla `E` sin recodificar archivos. En una **serie**, el preset elegido en el reproductor se recuerda para sus siguientes episodios; en **películas** el cambio es solo para esa reproducción y nunca se contagia a otros títulos. |
 | **Historial y calificaciones** | Una ficha por título con una única imagen copiada a `cache/history`: películas con estado Visto / No visto y calificación de **0 a 10 estrellas**; series resumidas **por temporadas** (nunca por episodios) con estado y estrellas por temporada. Al terminar una película o una temporada se pide la calificación. Botón **«Añadir película»**: buscas en el catálogo en línea (Cinemeta), eliges el resultado, se **descarga su póster automáticamente** y le pones de 0 a 10 estrellas. La cuadrícula usa columnas en mosaico para aprovechar el espacio. |
 | **Borrado seguro** | Menú de tres puntos en tarjetas y fichas para **borrar del disco** con confirmación explícita. El diálogo indica cuánto espacio se liberará y el título pasa al Historial (visto o no visto) con su póster y el peso que ocupaba («Ocupaba X»); las series borran su carpeta completa y dejan una sola ficha. |
 | **Servidor local y Android** | Opción «Servidor local» (puerto 17876) para ver la biblioteca por Wi-Fi desde la app **MoHov para Android** (APK incluido en el instalador y descargable en `/app.apk`) o desde Chrome. Streaming directo con Range, carátulas, detalle por temporadas y sincronización de progreso. |
 | **Sistema** | Inicio automático con Windows, minimizado en la bandeja al arrancar con Windows, instancia única, cerrar a bandeja, ventana sin bordes con controles propios (también dentro del reproductor). En la bandeja la ventana y WebView2 se destruyen por completo (solo queda el proceso Rust, ~2–3 MB de memoria de trabajo) y se recrean al volver a abrir. Los clics repetidos en la bandeja se serializan para evitar ventanas duplicadas. |
-| **Interfaz** | Iconos **Keyline** (`@keyline-icons/react`), estética sin líneas divisorias, superficies elevadas, radios suaves, texto no seleccionable, tooltip propio al pasar el ratón por una portada con el título y su **peso en disco**, entrada breve del contenido de la ficha con el banner estático (sin borde brillante ni artefactos alrededor del marco), navegación con los botones laterales del ratón (atrás/adelante), menú contextual (clic derecho) deshabilitado y dos botones de tres puntos por tarjeta. |
+| **Interfaz** | Iconos **Keyline** (`@keyline-icons/react`), estética sin líneas divisorias, superficies elevadas, radios suaves, texto no seleccionable, tooltip propio al pasar el ratón por una portada (o colección) con el título y su **peso en disco**, banner de ficha e inicio estáticos **sin brillo en las esquinas**, botón **«Visto» grande** en episodios y películas, **selector de temporadas arriba y también abajo** de la lista de episodios, y ficha que **conserva el scroll y la temporada** al volver de un episodio. Navegación con los botones laterales del ratón (atrás/adelante), menú contextual (clic derecho) deshabilitado y dos botones de tres puntos por tarjeta. |
 | **Personalización** | Tema oscuro / claro / automático, 8 perfiles de color, 10 acentos + color personalizado, brillo de interfaz, tamaño de tarjetas, calificaciones, fondos cinematográficos, movimiento reducido y **gatito de donaciones** (se puede desactivar desde su menú, desde Sobre MoHov o desde Configuración), con vista previa en vivo. |
 | **Creador y donaciones** | Creado y mantenido por **Hovilden**. En Sobre MoHov aparecen su avatar, sus redes (`linktr.ee/hovil`) y enlaces para apoyar el proyecto en **Ko-fi** y **PayPal**. Un gatito animado invita de vez en cuando a donar, con botón para desactivarlo. |
 | **Sobre MoHov** | Versión, estadísticas de la biblioteca, creador y redes, tecnologías, créditos, licencias de terceros y rutas de datos. |
@@ -52,6 +52,12 @@ MoHov está pensado para usarse directamente con tus carpetas. Jellyfin es solo 
 - Reconoce numeración simple y etiquetas de fansub: `[Grupo] Serie - 01 [etiqueta]`, `Serie - 07`, `Serie 07`, `[05]`, `12v2`, `01 - Serie`, y números entre corchetes.
 - Ignora etiquetas de grupo, calidad y códecs (`[1080p]`, `[Akira]`, `WEB-DL`, `x264`, etc.) sin confundirlos con episodios.
 - Las temporadas se detectan por subcarpetas (`Season 1`, `Temporada 2`, `T1`, `Especiales`). Si una serie usa numeración correlativa global en una sola carpeta (por ejemplo 224 archivos `Serie - 001…224`), MoHov consulta la lista real de temporadas/episodios en Cinemeta/TVmaze y recoloca cada archivo en su temporada y episodio reales. La lista se guarda en `cache/series-episodes.json`.
+
+### Sagas y colecciones
+
+- Si una subcarpeta de tu biblioteca de películas contiene **dos o más películas** (por ejemplo `F:\Movies\Crepúsculo` con sus 5 películas, o `F:\Movies\IT` con 2), MoHov las muestra como una **colección**: una tarjeta con varios pósters apilados en Inicio y Biblioteca, con el nombre de la carpeta, el número de películas y su nota media.
+- Al abrir la colección se ve su propia vista con la carpeta real, un botón **Continuar** si dejaste alguna película a medias y todas las películas en orden cronológico. Cada película conserva su ficha, su progreso, su estado visto, su calificación y su borrado; el buscador y «Continuar viendo» siguen encontrándolas individualmente.
+- Los archivos sueltos en la raíz de la biblioteca nunca se agrupan, y las carpetas con una sola película se muestran como siempre. Si borras una película de una carpeta compartida, las demás no se tocan; si solo queda una, la colección desaparece y vuelve a mostrarse como tarjeta individual.
 
 ### Integración opcional con Jellyfin
 
@@ -89,6 +95,7 @@ Comprobado en una NVIDIA GTX 1650 SUPER con Yu-Gi-Oh! a 640×360 y 24 fps: **Ani
 | Acción | Resultado |
 | --- | --- |
 | Mover el ratón | Muestra la interfaz flotante; se oculta tras ~3 s de inactividad mientras reproduce |
+| Arrastrar la barra superior del reproductor | Mueve la ventana mientras el video sigue reproduciéndose (los botones de la barra siguen funcionando con normalidad) |
 | Clic simple sobre el video | Pausar / reanudar |
 | Doble clic sobre el video | Entrar / salir de pantalla completa |
 | Botones laterales del ratón | Atrás (botón 3) retrocede y Adelante (botón 4) avanza en la navegación interna de la app |
@@ -125,9 +132,9 @@ npm install
 npm run build                 # frontend (tsc + vite)
 cd src-tauri
 cargo build --release         # ejecutable + libmpv-2.dll junto a él
-cargo test                    # 28 pruebas de Rust
+cargo test                    # 29 pruebas de Rust
 cd ..
-npm test                      # 8 pruebas de frontend
+npm test                      # 14 pruebas de frontend
 powershell -File scripts\build-android.ps1   # APK release -> src-tauri/resources y instalador
 npm run tauri build           # instalador NSIS en src-tauri/target/release/bundle/nsis
 ```
@@ -143,8 +150,8 @@ npm run tauri build           # instalador NSIS en src-tauri/target/release/bund
 MoHov/
 ├─ src/                       Interfaz React + TypeScript
 │  ├─ components/             TitleBar, Sidebar, TopBar, PosterCard, ActionMenu, StarRating, DeleteMediaDialog…
-│  ├─ views/                  Home, Library, Search, History, Detail, Player, Settings, About
-│  ├─ lib/                    api.ts, types.ts, format.ts, search.ts, theme.ts
+│  ├─ views/                  Home, Library, Search, History, Detail, Collection, Player, Settings, About
+│  ├─ lib/                    api.ts, types.ts, format.ts, search.ts, collections.ts, navigationMemory.ts, theme.ts
 │  └─ styles/                 base, layout, components, views, settings, about, player, polish
 ├─ src-tauri/
 │  ├─ src/

@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TriangleAlert as AlertTriangle, LoaderCircle, RefreshCw } from "@keyline-icons/react";
 import { AppContext, type AppContextValue, type PlayOpts } from "./AppContext";
 import { api, onLibraryUpdated, onScanProgress, onWindowShown } from "./lib/api";
 import { applyAppearance, watchSystemTheme } from "./lib/theme";
 import { findResumeEpisode, isAnimeGenres } from "./lib/format";
+import {
+  forgetScroll,
+  forgetSeason,
+  recallScroll,
+  rememberScroll,
+  restoreContentScroll,
+  routeScrollKey,
+} from "./lib/navigationMemory";
 import type {
   AppSettings,
   AppearanceSettings,
@@ -28,6 +36,7 @@ import { LibraryView } from "./views/LibraryView";
 import { SearchView } from "./views/SearchView";
 import { HistoryView } from "./views/HistoryView";
 import { DetailView } from "./views/DetailView";
+import { CollectionView } from "./views/CollectionView";
 import { SettingsView } from "./views/SettingsView";
 import { AboutView } from "./views/AboutView";
 import { PlayerView } from "./views/PlayerView";
@@ -229,14 +238,52 @@ export default function App() {
     },
     [],
   );
-  const openDetail = useCallback((id: string) => navigate({ name: "detail", id }), [navigate]);
+  const openDetail = useCallback(
+    (id: string) => {
+      // Una visita nueva (desde una tarjeta, búsqueda, historial…) arranca arriba y en la
+      // temporada de «Continuar»; la temporada y el desplazamiento recordados solo se
+      // conservan al volver del reproductor o con atrás/adelante.
+      forgetSeason(id);
+      forgetScroll(`detail:${id}`);
+      navigate({ name: "detail", id });
+    },
+    [navigate],
+  );
+  const openCollection = useCallback(
+    (id: string) => {
+      forgetScroll(`collection:${id}`);
+      navigate({ name: "collection", id });
+    },
+    [navigate],
+  );
   const openSettings = useCallback((tab?: SettingsTab) => navigate({ name: "settings", tab }), [navigate]);
 
   useEffect(() => {
-    const el = contentRef.current;
-    if (el) el.scrollTop = 0;
     if (route.name !== "player") setPlayerFullscreen(false);
-  }, [route.name, route.name === "detail" ? (route as { id?: string }).id : route.name === "library" ? (route as { kind?: string }).kind : ""]);
+  }, [route.name]);
+
+  // ── Memoria de desplazamiento por ruta ──
+  // Al entrar a un episodio el contenido se desmonta; al volver, la ficha se monta de
+  // nuevo y tarda un instante en cargar. Guardamos la posición mientras se desplaza y la
+  // restauramos en cuanto la vista tiene altura suficiente.
+  const scrollKey = routeScrollKey(route);
+  useLayoutEffect(() => {
+    if (route.name === "player" || !scrollKey) return;
+    const el = contentRef.current;
+    if (!el) return;
+    let restoring = recallScroll(scrollKey) > 0;
+    const onScroll = () => {
+      if (!restoring) rememberScroll(scrollKey, el.scrollTop);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const cancel = restoreContentScroll(el, recallScroll(scrollKey), () => {
+      restoring = false;
+    });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      cancel();
+    };
+  }, [route.name, scrollKey]);
 
   // ── Ajustes ──
   const updateSettings = useCallback(
@@ -399,6 +446,7 @@ export default function App() {
       goBack,
       goForward,
       openDetail,
+      openCollection,
       playItem,
       rescan,
       completeMetadata,
@@ -422,6 +470,7 @@ export default function App() {
     goBack,
     goForward,
     openDetail,
+    openCollection,
     playItem,
     rescan,
     completeMetadata,
@@ -483,6 +532,7 @@ export default function App() {
                   {route.name === "search" && <SearchView />}
                   {route.name === "history" && <HistoryView />}
                   {route.name === "detail" && <DetailView key={route.id} />}
+                  {route.name === "collection" && <CollectionView key={route.id} />}
                   {route.name === "settings" && <SettingsView />}
                   {route.name === "about" && <AboutView />}
                 </div>

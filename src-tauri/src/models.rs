@@ -111,6 +111,11 @@ pub struct MediaItem {
     /// `true` si la serie se recolocó desde numeración absoluta (1..N) a temporadas reales.
     #[serde(default)]
     pub episodes_remapped: bool,
+    /// Colección/saga cuando varias películas comparten una misma carpeta (p. ej. Crepúsculo).
+    #[serde(default)]
+    pub collection_id: Option<String>,
+    #[serde(default)]
+    pub collection_title: Option<String>,
 }
 
 impl Default for MediaKind {
@@ -151,6 +156,8 @@ impl MediaItem {
             folder_path: self.folder_path.clone(),
             art_version: self.metadata_updated_at.unwrap_or(self.added_at),
             file_size: self.file_size,
+            collection_id: self.collection_id.clone(),
+            collection_title: self.collection_title.clone(),
         }
     }
 }
@@ -181,6 +188,11 @@ pub struct MediaSummary {
     pub art_version: i64,
     /// Peso en disco del video (película) o suma de videos (serie).
     pub file_size: Option<u64>,
+    /// Colección/saga (películas que comparten carpeta): id y nombre de la carpeta.
+    #[serde(default)]
+    pub collection_id: Option<String>,
+    #[serde(default)]
+    pub collection_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

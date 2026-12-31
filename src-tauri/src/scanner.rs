@@ -252,6 +252,39 @@ fn file_added_hint(meta: &fs::Metadata, fallback: i64) -> i64 {
     }
 }
 
+/// Detecta carpetas compartidas por varias películas (sagas/colecciones): una carpeta
+/// distinta de la raíz de la biblioteca que contiene directamente 2 o más películas.
+/// Los archivos sueltos en la raíz de la biblioteca nunca forman colección.
+fn collections_by_dir(files: &[PathBuf], root: &Path) -> HashMap<PathBuf, (String, String)> {
+    let root_norm = normalize_key_path(&path_to_string(root));
+    let mut counts: HashMap<PathBuf, usize> = HashMap::new();
+    for f in files {
+        let Some(parent) = f.parent() else { continue };
+        if normalize_key_path(&path_to_string(parent)) == root_norm {
+            continue;
+        }
+        *counts.entry(parent.to_path_buf()).or_insert(0) += 1;
+    }
+    let mut out = HashMap::new();
+    for (dir, count) in counts {
+        if count < 2 {
+            continue;
+        }
+        let dir_norm = normalize_key_path(&path_to_string(&dir));
+        let title = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+        out.insert(dir, (stable_id("col", &dir_norm), title));
+    }
+    out
+}
+
 struct ScanCtx<'a> {
     folder: &'a LibraryFolder,
     existing_by_id: &'a HashMap<String, &'a MediaItem>,
@@ -313,7 +346,12 @@ impl<'a> ScanCtx<'a> {
         }
     }
 
-    fn scan_movie_file(&mut self, file: &Path, multi_cache: &HashMap<PathBuf, usize>) {
+    fn scan_movie_file(
+        &mut self,
+        file: &Path,
+        multi_cache: &HashMap<PathBuf, usize>,
+        collection: Option<&(String, String)>,
+    ) {
         let path_str = path_to_string(file);
         let norm_path = normalize_key_path(&path_str);
         let id = stable_id("mv", &norm_path);
@@ -336,6 +374,8 @@ impl<'a> ScanCtx<'a> {
         item.file_path = Some(path_str);
         item.file_size = meta.as_ref().map(|m| m.len());
         item.folder_path = dir_str;
+        item.collection_id = collection.map(|(id, _)| id.clone());
+        item.collection_title = collection.map(|(_, title)| title.clone());
         item.added_at = existing.map(|e| e.added_at).filter(|a| *a > 0).unwrap_or_else(|| meta.as_ref().map(|m| file_added_hint(m, now)).unwrap_or(now));
         item.updated_at = now;
         item.width = None;
@@ -653,8 +693,10 @@ pub fn scan_library(
                         *counts.entry(p.to_path_buf()).or_insert(0) += 1;
                     }
                 }
+                let collections = collections_by_dir(&files, &root);
                 for f in &files {
-                    ctx.scan_movie_file(f, &counts);
+                    let collection = f.parent().and_then(|p| collections.get(p));
+                    ctx.scan_movie_file(f, &counts, collection);
                 }
             }
             crate::models::FolderKind::Series => {
@@ -719,8 +761,10 @@ pub fn scan_library(
                         *counts.entry(p.to_path_buf()).or_insert(0) += 1;
                     }
                 }
+                let collections = collections_by_dir(&files, &root);
                 for f in &files {
-                    ctx.scan_movie_file(f, &counts);
+                    let collection = f.parent().and_then(|p| collections.get(p));
+                    ctx.scan_movie_file(f, &counts, collection);
                 }
             }
         }
@@ -844,6 +888,62 @@ mod tests {
         let second = scan_library(&folders, &[existing], &snap, &root.join("images"), &root.join("episode-stills"), &HashMap::new(), None, &root.join("people"), |_| {});
         assert_eq!(second.items[0].title, "Film enriquecida");
         assert_eq!(second.items[0].metadata_source, "tmdb");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn groups_shared_movie_folders_as_collections() {
+        let root = temp_dir("sagas");
+        let movies = root.join("Movies");
+        let saga = movies.join("Crepúsculo");
+        for n in 1..=5 {
+            touch(&saga.join(format!("Crepúsculo-{n}.mp4")), 32);
+        }
+        let it = movies.join("IT");
+        touch(&it.join("IT Chapter One (2017).mp4"), 32);
+        touch(&it.join("IT Chapter Two (2019).mkv"), 32);
+        touch(&movies.join("Klaus").join("Klaus (2019).mp4"), 32);
+        touch(&movies.join("Suelta (2020).mp4"), 32);
+
+        let folders = vec![LibraryFolder {
+            id: "fd".into(),
+            path: path_to_string(&movies),
+            kind: FolderKind::Movies,
+            added_at: 1,
+            available: true,
+            item_count: 0,
+        }];
+        let outcome = scan_library(
+            &folders,
+            &[],
+            &JellyfinSnapshot::default(),
+            &root.join("images"),
+            &root.join("episode-stills"),
+            &HashMap::new(),
+            None,
+            &root.join("people"),
+            |_| {},
+        );
+        assert_eq!(outcome.items.len(), 9);
+
+        let twilight: Vec<_> = outcome.items.iter().filter(|i| i.folder_path == path_to_string(&saga)).collect();
+        assert_eq!(twilight.len(), 5);
+        let twilight_id = twilight[0].collection_id.clone().expect("Crepúsculo debe ser colección");
+        assert!(twilight_id.starts_with("col_"));
+        assert!(twilight.iter().all(|i| i.collection_id.as_deref() == Some(twilight_id.as_str())));
+        assert!(twilight.iter().all(|i| i.collection_title.as_deref() == Some("Crepúsculo")));
+
+        let it_items: Vec<_> = outcome.items.iter().filter(|i| i.folder_path == path_to_string(&it)).collect();
+        assert_eq!(it_items.len(), 2);
+        let it_id = it_items[0].collection_id.clone().expect("IT debe ser colección");
+        assert_ne!(it_id, twilight_id);
+        assert!(it_items.iter().all(|i| i.collection_id.as_deref() == Some(it_id.as_str())));
+        assert!(it_items.iter().all(|i| i.collection_title.as_deref() == Some("IT")));
+
+        let solo_folder = outcome.items.iter().find(|i| i.title.starts_with("Klaus")).unwrap();
+        assert!(solo_folder.collection_id.is_none());
+        let solo_root = outcome.items.iter().find(|i| i.file_path.as_deref().unwrap_or("").ends_with("Suelta (2020).mp4")).unwrap();
+        assert!(solo_root.collection_id.is_none());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -4,6 +4,8 @@ import { useApp } from "../AppContext";
 import type { Route } from "../lib/types";
 
 function isActive(current: Route, target: Route): boolean {
+  // Dentro de una colección (saga de películas) se mantiene resaltada «Películas».
+  if (current.name === "collection" && target.name === "library" && target.kind === "movie") return true;
   if (current.name !== target.name) return false;
   if (current.name === "library" && target.name === "library") {
     return (current.kind ?? "all") === (target.kind ?? "all");

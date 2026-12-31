@@ -34,6 +34,7 @@ export interface AppContextValue {
   goBack: () => void;
   goForward: () => void;
   openDetail: (id: string) => void;
+  openCollection: (id: string) => void;
   playItem: (id: string, opts?: PlayOpts) => Promise<void>;
   rescan: () => Promise<ScanResult>;
   completeMetadata: () => Promise<ScanResult>;

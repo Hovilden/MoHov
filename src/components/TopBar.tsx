@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search, X } from "@keyline-icons/react";
 import { useApp } from "../AppContext";
+import { buildCollectionIndex } from "../lib/collections";
 
 export function TopBar() {
   const { currentRoute, navigate, library, scanning, rescan, notify, scanProgress } = useApp();
@@ -47,12 +48,23 @@ export function TopBar() {
     },
     search: { title: "Buscar", subtitle: "Encuentra títulos en tu biblioteca o en catálogos en línea" },
     detail: { title: "Detalles", subtitle: "Información completa del título" },
+    collection: { title: "Colección", subtitle: "Películas de una saga reunidas como carpeta" },
     history: { title: "Historial", subtitle: "Lo que has visto y calificado, incluso si ya no está en tu biblioteca" },
     settings: { title: "Configuración", subtitle: "Personaliza MoHov a tu medida" },
     about: { title: "Sobre MoHov", subtitle: "Información, tecnologías y créditos" },
     player: { title: "Reproducción", subtitle: "" },
   };
-  const header = titles[currentRoute.name] ?? titles.home;
+  const collectionTitle = useMemo(() => {
+    if (currentRoute.name !== "collection") return null;
+    return buildCollectionIndex(library.items).byId.get(currentRoute.id)?.title ?? null;
+  }, [currentRoute, library.items]);
+  const header = (() => {
+    const base = titles[currentRoute.name] ?? titles.home;
+    if (currentRoute.name === "collection") {
+      return { ...base, title: collectionTitle || "Colección", subtitle: `${library.stats.movies} películas en la biblioteca · sagas agrupadas por carpeta` };
+    }
+    return base;
+  })();
   const showSearch = currentRoute.name !== "search" && currentRoute.name !== "detail";
 
   return (
