@@ -87,6 +87,8 @@ export interface MediaSummary {
   metadataSource: string;
   folderPath: string;
   artVersion: number;
+  /** Peso en disco del video (película) o suma de videos (serie), en bytes. */
+  fileSize?: number | null;
 }
 
 export interface ProgressEntry {
@@ -141,6 +143,8 @@ export interface HistoryEntry {
   watched: boolean;
   rating?: number | null;
   seasons: HistorySeason[];
+  /** Peso que ocupaba en disco (bytes); al eliminarlo es el espacio liberado. */
+  sizeBytes?: number | null;
   updatedAt: number;
   deletedAt?: number | null;
 }

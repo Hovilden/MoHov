@@ -1214,6 +1214,16 @@ pub fn fill_missing_metadata(
                 updated += 1;
             }
         }
+        items[idx].episodes_remapped = true;
+        // Tras remapear una serie, las miniaturas locales de Jellyfin pueden no
+        // corresponder al episodio: solo se conservan las de cache/episode-stills.
+        for ep in &mut items[idx].episodes {
+            if let Some(still) = ep.still.as_deref() {
+                if !Path::new(still).starts_with(stills_dir) {
+                    ep.still = None;
+                }
+            }
+        }
     }
 
     // Series con episodios detectados localmente pero con títulos genéricos
@@ -1280,6 +1290,7 @@ pub fn fill_missing_metadata(
         .enumerate()
         .filter(|(_, item)| {
             item.kind == MediaKind::Series
+                && !item.episodes_remapped
                 && item
                     .episodes
                     .iter()

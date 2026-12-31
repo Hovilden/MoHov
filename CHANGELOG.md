@@ -3,7 +3,34 @@
 Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [1.1.5] — 31 de diciembre de 2026 (versión actual)
+## [1.1.6] — 31 de diciembre de 2026 (versión actual)
+
+### Yu-Gi-Oh! y miniaturas de episodios corregidas
+- Auditoría de la serie: los 224 archivos están en una sola carpeta con numeración correlativa y el remapeo a 5 temporadas (49 + 48 + 47 + 40 + 40) y los títulos por temporada/episodio son correctos; el problema visible eran las miniaturas: los `*-thumb.jpg` locales de Jellyfin correspondían a episodios equivocados (por ejemplo, el episodio 2 mostraba un cartel de apertura y el 49 una escena de otra saga).
+- `MediaItem.episodes_remapped` marca las series recolocadas desde numeración absoluta. En esas series:
+  - el escáner **ignora los `-thumb.jpg` locales** y solo conserva miniaturas de `cache/episode-stills/` (proveedor o fotograma ya extraído);
+  - se descartan las miniaturas locales existentes (`still = null`) para que no se muestren escenas que no corresponden;
+  - no se intentan descargar imágenes del proveedor (en Yu-Gi-Oh la mayoría de URLs de Metahub devuelven 404); se usa el respaldo de fotograma real.
+  - `ScanCtx` recibe `stills_dir` para distinguir las miniaturas propias de MoHov de las de Jellyfin.
+- **Yu-Gi-Oh!** cuenta ahora con **224/224 miniaturas propias** (`cache/episode-stills/<episodeId>/still.jpg`), cada una extraída del punto medio de su propio episodio (JPEG 640×360, 224 archivos únicos), por lo que la imagen coincide siempre con el episodio. Se conservaron las 64 miniaturas de Shaman King descargadas del proveedor.
+- Se mantiene la cola de extracción (`src/lib/stills.ts`) y el respaldo `ensure_episode_still` para episodios que aún no tengan imagen.
+
+### Tooltip de portadas con peso en disco
+- Al pasar el ratón por la portada de una película o serie ya no aparece el `title` nativo del navegador: se muestra un **tooltip propio** con la estética de MoHov (tarjeta translúcida con desenfoque, borde con el color de acento, icono de tipo, título, año/tipo/episodios y peso en disco).
+- `MediaSummary` incluye ahora `fileSize` (bytes del video o suma de videos de la serie) y el tooltip lo muestra con `formatBytes` («1.6 GB en disco»). Funciona en las tarjetas de Biblioteca, Inicio y «Continuar viendo» (`PosterCard` y `LandscapeCard`).
+- El tooltip sigue al cursor, se coloca dentro de la ventana (se voltea si está cerca del borde inferior) y desaparece al salir de la tarjeta; se añadió `.media-tip` en `polish.css`.
+
+### Borrado con espacio liberado y peso en el Historial
+- El diálogo de borrado muestra ahora **«Espacio que se liberará en el disco»** con el tamaño calculado por el backend mediante el nuevo comando `estimate_delete_size(mediaId)` (`library.rs`), que replica el borrado real: película (video + subtítulos/imágenes con el mismo nombre + arte/NFO de carpeta dedicada) o carpeta completa de serie (recursiva).
+- El botón de confirmación indica «Borrar y liberar X» y el aviso final confirma cuánto se liberó.
+- `HistoryEntry.sizeBytes` guarda el peso real liberado al borrar (`estimate_delete_bytes` antes de borrar); en el Historial las fichas muestran **«Ocupaba X»** para eliminadas y **«Pesa X»** para las que siguen en la biblioteca. Las entradas antiguas sin dato simplemente no muestran peso; al rescanear se actualiza el peso de los títulos vivos.
+- Probado con una película QA de 12 345 678 bytes + subtítulo de 42 bytes: el diálogo mostró 12 MB, `library.json` guardó `sizeBytes = 12345720` y el Historial mostró «Ocupaba 12 MB»; después se eliminó la entrada y la carpeta QA.
+
+### Versión y documentación
+- Versión **1.1.6** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` y Android (`versionName 1.1.6`, `versionCode 7`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados; instalador `MoHov_1.1.6_x64-setup.exe` y APK regenerados.
+
+## [1.1.5] — 31 de diciembre de 2026
 
 ### Imágenes de referencia por episodio
 - `ProviderEpisode` incorpora `image` (URL de la imagen del episodio): se obtiene de `videos[].thumbnail` de **Cinemeta** (`episodes.metahub.space`) y, como respaldo, de `image.medium/original` de **TVmaze**.

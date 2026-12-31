@@ -108,6 +108,9 @@ pub struct MediaItem {
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub episodes: Vec<Episode>,
+    /// `true` si la serie se recolocó desde numeración absoluta (1..N) a temporadas reales.
+    #[serde(default)]
+    pub episodes_remapped: bool,
 }
 
 impl Default for MediaKind {
@@ -147,6 +150,7 @@ impl MediaItem {
             metadata_source: self.metadata_source.clone(),
             folder_path: self.folder_path.clone(),
             art_version: self.metadata_updated_at.unwrap_or(self.added_at),
+            file_size: self.file_size,
         }
     }
 }
@@ -175,6 +179,8 @@ pub struct MediaSummary {
     pub metadata_source: String,
     pub folder_path: String,
     pub art_version: i64,
+    /// Peso en disco del video (película) o suma de videos (serie).
+    pub file_size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -218,6 +224,9 @@ pub struct HistoryEntry {
     pub rating: Option<f32>,
     /// Resumen por temporadas para series (sin episodios individuales).
     pub seasons: Vec<HistorySeason>,
+    /// Peso del título en disco (bytes); al eliminarlo se guarda el espacio liberado.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
 }

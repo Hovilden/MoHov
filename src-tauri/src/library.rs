@@ -308,6 +308,7 @@ fn run_scan_inner(app: &AppHandle, state: &AppState, fill_missing: bool) -> Resu
         &existing_items,
         &snapshot,
         &state.paths.images_dir,
+        &state.paths.episode_stills_dir,
         &episode_cache,
         jellyfin_people_dir.as_deref(),
         &state.paths.people_dir,
@@ -364,9 +365,21 @@ fn run_scan_inner(app: &AppHandle, state: &AppState, fill_missing: bool) -> Resu
         media_ok && ep_ok
     });
 
+    let item_sizes: HashMap<String, u64> = items
+        .iter()
+        .filter_map(|i| i.file_size.map(|s| (i.id.clone(), s)))
+        .collect();
     let saved_payload = {
         let mut lib = state.library.lock().map_err(|_| "Estado de biblioteca bloqueado".to_string())?;
         lib.items = items;
+        // Mantener actualizado el peso de los títulos presentes en el historial.
+        for entry in lib.history.iter_mut() {
+            if !entry.deleted {
+                if let Some(size) = item_sizes.get(&entry.id) {
+                    entry.size_bytes = Some(*size);
+                }
+            }
+        }
         lib.progress = progress;
         lib.last_scan_at = Some(now);
         lib.jellyfin = report;
@@ -824,6 +837,7 @@ pub fn add_online_history(
             watched: true,
             rating: rating.or_else(|| existing.as_ref().and_then(|e| e.rating)),
             seasons: Vec::new(),
+            size_bytes: None,
             updated_at: now,
             deleted_at: None,
         };
@@ -904,6 +918,103 @@ fn library_root_for(state: &AppState, item: &MediaItem) -> Result<std::path::Pat
         .find(|f| is_strict_child(target, Path::new(&f.path)))
         .map(|f| std::path::PathBuf::from(&f.path))
         .ok_or_else(|| "El título no está dentro de una carpeta de la biblioteca; no se borró nada.".to_string())
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut total = 0u64;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total += dir_size_bytes(&p);
+        } else if let Ok(meta) = entry.metadata() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+fn is_known_movie_art_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.ends_with(".nfo")
+        || matches!(
+            n.as_str(),
+            "poster.jpg" | "poster.jpeg" | "poster.png" | "poster.webp"
+                | "folder.jpg" | "folder.jpeg" | "folder.png" | "folder.webp"
+                | "backdrop.jpg" | "backdrop.png" | "fanart.jpg" | "landscape.jpg"
+                | "landscape.png" | "logo.png" | "logo.jpg" | "clearlogo.png"
+        )
+}
+
+fn estimate_movie_delete_bytes(item: &MediaItem, root: &Path) -> u64 {
+    let Some(file) = item.file_path.as_ref().map(std::path::PathBuf::from) else { return 0 };
+    if !is_strict_child(&file, root) {
+        return 0;
+    }
+    let mut total = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+    let Some(parent) = file.parent().map(|p| p.to_path_buf()) else { return total };
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let parent_is_root = normalize_key_path(&path_to_string(&parent)) == normalize_key_path(&path_to_string(root));
+    let mut remaining = 0usize;
+    let mut removable_art_keys: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&parent) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p == file {
+                continue;
+            }
+            if p.is_file() {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+                let same_stem = !stem.is_empty()
+                    && (name.starts_with(&format!("{stem}."))
+                        || name.starts_with(&format!("{stem}-"))
+                        || name.starts_with(&format!("{stem}_")));
+                if same_stem {
+                    total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                } else if !parent_is_root && is_known_movie_art_name(&name) {
+                    removable_art_keys.push(p);
+                } else {
+                    remaining += 1;
+                }
+            } else {
+                remaining += 1;
+            }
+        }
+    }
+    if !parent_is_root && remaining == 0 {
+        for p in removable_art_keys {
+            total += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    total
+}
+
+fn estimate_delete_bytes(item: &MediaItem, root: &Path) -> u64 {
+    match item.kind {
+        MediaKind::Movie => estimate_movie_delete_bytes(item, root),
+        MediaKind::Series => {
+            let dir = Path::new(&item.folder_path);
+            if dir.is_dir() && is_strict_child(dir, root) {
+                dir_size_bytes(dir)
+            } else {
+                item.file_size.unwrap_or(0)
+            }
+        }
+    }
+}
+
+/// Calcula el espacio que se liberará al borrar un título del disco.
+pub fn estimate_delete_size(state: &AppState, media_id: &str) -> Result<u64, String> {
+    let item = {
+        let lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        lib.items
+            .iter()
+            .find(|i| i.id == media_id)
+            .cloned()
+            .ok_or_else(|| "El título ya no está en la biblioteca.".to_string())?
+    };
+    let root = library_root_for(state, &item)?;
+    Ok(estimate_delete_bytes(&item, &root))
 }
 
 fn delete_movie_files(item: &MediaItem, root: &Path) -> Result<(), String> {
@@ -1008,24 +1119,31 @@ pub fn delete_media(app: &AppHandle, state: &AppState, media_id: &str, delete_fi
     if playing_this {
         let _ = stop_player(app, state);
     }
-    if delete_files {
+    let freed_bytes = if delete_files {
         let root = library_root_for(state, &item)?;
+        let bytes = estimate_delete_bytes(&item, &root);
         match item.kind {
             MediaKind::Movie => delete_movie_files(&item, &root)?,
             MediaKind::Series => delete_series_files(&item, &root)?,
         }
-    }
+        Some(bytes)
+    } else {
+        item.file_size
+    };
     let now = unix_now();
     {
         let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
         let previous = lib.history.iter().find(|h| h.id == media_id).cloned();
-        let snapshot = crate::history::snapshot_for_deletion(
+        let mut snapshot = crate::history::snapshot_for_deletion(
             &state.paths.history_images_dir,
             &item,
             &lib.progress,
             previous.as_ref(),
             now,
         );
+        if let Some(bytes) = freed_bytes {
+            snapshot.size_bytes = Some(bytes);
+        }
         match lib.history.iter().position(|h| h.id == media_id) {
             Some(pos) => lib.history[pos] = snapshot,
             None => lib.history.push(snapshot),

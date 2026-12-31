@@ -580,6 +580,7 @@ export function DetailView() {
                 folderPath: detail.folderPath,
                 filePath: detail.filePath,
                 episodeCount: detail.episodes.length,
+                sizeBytes: detail.fileSize,
               }
             : null
         }

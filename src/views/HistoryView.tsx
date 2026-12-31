@@ -6,7 +6,7 @@ import { Modal } from "../components/Modal";
 import { SmartImage } from "../components/Artwork";
 import { PosterFallback } from "../components/PosterCard";
 import { StarRating } from "../components/StarRating";
-import { formatStars } from "../lib/format";
+import { formatBytes, formatStars } from "../lib/format";
 import type { HistoryEntry, OnlineSearchResult } from "../lib/types";
 
 type Filter = "all" | "watched" | "unwatched" | "deleted";
@@ -278,6 +278,9 @@ export function HistoryView() {
                     {[entry.year, isSeries ? "Serie" : "Película"].filter(Boolean).join(" · ")}
                     {isSeries && entry.seasons.length > 0 ? ` · ${watchedSeasons}/${entry.seasons.length} temporadas` : ""}
                     {isManual ? " · Añadida manualmente" : entry.deleted ? " · Eliminado de la biblioteca" : " · En tu biblioteca"}
+                    {entry.sizeBytes && entry.sizeBytes > 0
+                      ? ` · ${entry.deleted ? "Ocupaba" : "Pesa"} ${formatBytes(entry.sizeBytes)}`
+                      : ""}
                   </p>
 
                   {!isSeries && (

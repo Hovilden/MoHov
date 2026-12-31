@@ -51,6 +51,29 @@ Realizadas sobre la app real (WebView2 por CDP + capturas de escritorio Win32 pa
 | Arranque con `--startup` / minimizado | La ventana permanece oculta en la bandeja; el proceso sigue activo |
 | Instalador NSIS y ejecutable release | Instalación silenciosa correcta en `%LOCALAPPDATA%\MoHov` (58,0 MiB); accesos directos, desinstalador y registro de Windows creados; reproduce con Anime4K en release |
 
+## Iteración 8 (versión 1.1.6): Yu-Gi-Oh! y miniaturas correctas, tooltip con peso y borrado con espacio liberado
+
+Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor con los datos del usuario respaldados (`library_iter8_user_backup.json` / `config_iter8_user_backup.json`). La biblioteca final conserva **49 títulos, 105 progresos y 4 fichas de historial** (Yu-Gi-Oh! con T1–T3 vistos y parte de T4/T5, Encanto 7, Ethergalactic 8, Backrooms 7).
+
+| Flujo | Resultado |
+| --- | --- |
+| Auditoría de Yu-Gi-Oh! | Los 224 archivos `Yu-Gi-Oh! Duel Monsters - 001.mp4` … `- 224.mp4` están en una sola carpeta; el remapeo a 5 temporadas (49/48/47/40/40) y la numeración de episodios son correctos y están ordenados (`sorted? True`, 0 duplicados, 0 archivos fuera de temporada). Los títulos por temporada/episodio coinciden con la lista en español (p. ej. T1E49 «La dimensión milagrosa, el Mago Oscuro es Invocado», T3E1 «¡El contendiente desconocido…», T3E3 «Isolated in Cyber Space (Part 2 of 3)»). El fallo real eran las miniaturas. |
+| Causa de las miniaturas incorrectas | Los `*-thumb.jpg` locales de Jellyfin estaban asociados a episodios equivocados (el `002-thumb.jpg` era un cartel de apertura en japonés; el `049-thumb.jpg` mostraba un personaje de otra saga; el `098-thumb.jpg` no correspondía a T3E1). Además, las URLs de Metahub para la mayoría de episodios de Yu-Gi-Oh (`tt0247902`) devuelven 404. |
+| Corrección en escáner y metadatos | Las series remapeadas (`episodesRemapped: true`) ignoran los `-thumb.jpg` locales, conservan solo miniaturas de `cache/episode-stills/` y dejan `still = null` si no hay; `fill_missing_metadata` no intenta descargar imágenes de proveedor para ellas y la ficha usa `ensure_episode_still`. Se conservaron las 64 miniaturas de Shaman King (`64/64`). |
+| Yu-Gi-Oh!: miniaturas finales | Se generaron **224/224 fotogramas** (uno por episodio, del punto medio del propio archivo) en `cache/episode-stills/<episodeId>/still.jpg`: 224 JPEG **640×360** válidos, **224 hashes distintos**. En el release, la ficha de Yu-Gi-Oh! mostró **47/47** miniaturas cargadas al instante en la temporada visible (y las 224 quedan en caché para el resto). |
+| Tooltip de portadas | Sin `title` nativo (`nativeTitle: null`). Al pasar el puntero por Entergalactic aparece `.media-tip` con «Entergalactic · 2022 · Película · 1.6 GB en disco», junto al cursor y con la estética de MoHov (vidrio, borde de acento, icono de disco). Captura en [`docs/capturas/tooltip-portada.png`](capturas/tooltip-portada.png). |
+| Diálogo de borrado | En la ficha de Entergalactic el diálogo muestra «Espacio que se liberará en el disco: 1.6 GB» y el botón «Borrar y liberar 1.6 GB» (calculado con `estimate_delete_size`, sin borrar nada). Captura en [`docs/capturas/borrar-confirmacion.png`](capturas/borrar-confirmacion.png). |
+| Borrado real con copia QA | Carpeta temporal con `Prueba Borrado QA (2026).mp4` (12 345 678 bytes) + `.es.srt` (42 bytes): el diálogo mostró 12 MB; al confirmar se borraron los archivos, el toast indicó «se liberaron 12 MB», `library.json` guardó `sizeBytes = 12345720` y el Historial mostró «Eliminado de la biblioteca · Ocupaba 12 MB». Después se quitó la entrada y la carpeta QA; la biblioteca volvió a 49 títulos y 105 progresos (carpeta temporal eliminada). |
+| Pesos en el Historial | Tras el escaneo, las fichas vivas muestran su peso («Yu-Gi-Oh! … Pesa 12 GB», «Ethergalactic … Pesa 1.6 GB») y las eliminadas con dato «Ocupaba X». Captura actualizada en [`docs/capturas/historial.png`](capturas/historial.png). |
+| Release 1.1.6 | Instalado y comprobado por CDP: versión **1.1.6**, 49 títulos, 105 progresos, 224 episodios de Yu-Gi-Oh! con `episodesRemapped=true` y 224/224 miniaturas; Shaman King 64 episodios; historial con Yu-Gi-Oh! (13 343 956 420 bytes) y Ethergalactic (1 679 364 795 bytes). `npm run check` 8/8 y `cargo test` 28/28. APK Android 1.1.6 (código 7) compilado; se mantiene la limitación de no probarlo en un Android 8+ físico/emulado. |
+
+### Build release verificado (versión 1.1.6, final)
+
+- `MoHov_1.1.6_x64-setup.exe` — 61 799 210 bytes (58,94 MiB), NSIS x64, modo `currentUser`. SHA-256: `3D193FFB538C9A44E42DDD893A1AD431C274660C3DF75787B585464619616FCB`.
+- `MoHov-android.apk` — 707 030 bytes, `com.mohov.android` **1.1.6 (código 7)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `8B9923FE145F15BDD99CA5443A1452770A852ABC27A08AC4279E9BF86AC1ADCB`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 258 432 bytes, versión 1.1.6, SHA-256 `83C24F5F96774DCD64E8BC0BCBB38C3023D4E986E67E5FA52FF2C61FEAD23298`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 030 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
+- La app quedó cerrada, sin procesos `mohov`.
+
 ## Iteración 7 (versión 1.1.5): miniaturas de episodios, portadas instantáneas, creador y gatito de donaciones
 
 Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor y con los datos del usuario respaldados (`library_iter7_user_backup.json` / `config_iter7_user_backup.json`). La biblioteca final conserva **49 títulos, 66 progresos y 4 fichas de historial**, con los 40 episodios de Shaman King y sus 40 imágenes de referencia.
@@ -66,7 +89,7 @@ Pruebas realizadas en la app real (debug y release instalado) sobre el segundo m
 | Desactivar el gatito | El botón **«Ocultar gatito de donaciones»** de Sobre MoHov cambió `hideDonationCat` a `true` en `config.json`, desapareció el gatito y el botón pasó a «Mostrar gatito de donaciones»; al pulsarlo de nuevo volvió a `false`. El mismo ajuste está como interruptor «Mostrar gatito de donaciones» en Configuración → Personalización → Interfaz y como botón dentro del menú del gatito. |
 | Release 1.1.5 | Instalado y comprobado por CDP: versión **1.1.5**, 49 títulos, 66 progresos, 356 episodios, Shaman King con 40/40 miniaturas, historial intacto (Encanto 6, Yu-Gi-Oh! T1 9/T2 8, Ethergalactic 8, Backrooms 7), `hideDonationCat=false`. Pruebas automatizadas: 8/8 frontend y 28/28 Rust. APK Android 1.1.5 (código 6) compilado; se mantiene la limitación conocida de no probarlo en un Android 8+ físico/emulado en esta máquina. |
 
-### Build release verificado (versión 1.1.5, final)
+### Build release verificado (iteración 7, versión 1.1.5)
 
 - `MoHov_1.1.5_x64-setup.exe` — 61 787 512 bytes (58,93 MiB), NSIS x64, modo `currentUser`. SHA-256: `8ABB5088AAEB88AFC23031D0AE2F2500FA41B084341201B2FEFDAB447D9C9C84`.
 - `MoHov-android.apk` — 707 026 bytes, `com.mohov.android` **1.1.5 (código 6)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `E83501C9CCF9DE311F16140D7FC60D0B65FA501A1E4CC777542A0E6E0EA0FC51`.

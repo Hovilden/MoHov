@@ -401,6 +401,11 @@ pub async fn ensure_episode_still(
 }
 
 #[tauri::command]
+pub fn estimate_delete_size(state: State<'_, AppState>, media_id: String) -> Result<u64, String> {
+    library::estimate_delete_size(&state, &media_id)
+}
+
+#[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {

@@ -257,6 +257,7 @@ struct ScanCtx<'a> {
     existing_by_id: &'a HashMap<String, &'a MediaItem>,
     snapshot: &'a JellyfinSnapshot,
     images_dir: &'a Path,
+    stills_dir: &'a Path,
     episode_cache: &'a HashMap<String, Vec<ProviderEpisode>>,
     jellyfin_people_dir: Option<&'a Path>,
     people_cache_dir: &'a Path,
@@ -517,9 +518,16 @@ impl<'a> ScanCtx<'a> {
             let overview = db_ep.and_then(|d| d.overview.clone());
             let runtime_min = db_ep.and_then(|d| d.runtime_min).or_else(|| old_ep.and_then(|e| e.runtime_min));
             let rating = db_ep.and_then(|d| d.rating).or_else(|| old_ep.and_then(|e| e.rating));
-            let still = find_episode_still(file).or_else(|| {
-                old_ep.and_then(|e| e.still.clone()).filter(|p| Path::new(p).is_file())
-            });
+            // Priorizar una miniatura ya cacheada por MoHov (proveedor o fotograma
+            // extraído) frente a los "-thumb.jpg" locales de Jellyfin, que pueden
+            // corresponder a otro episodio cuando Jellyfin numeró mal la serie.
+            let cached_old_still = old_ep
+                .and_then(|e| e.still.as_deref())
+                .filter(|p| Path::new(p).starts_with(self.stills_dir) && Path::new(p).is_file())
+                .map(str::to_string);
+            let still = cached_old_still
+                .or_else(|| find_episode_still(file))
+                .or_else(|| old_ep.and_then(|e| e.still.clone()).filter(|p| Path::new(p).is_file()));
             episodes.push(Episode {
                 id: ep_id,
                 title,
@@ -550,7 +558,19 @@ impl<'a> ScanCtx<'a> {
         item.episodes = episodes;
         // Si la carpeta usa numeración correlativa global (1…N) y ya existe la lista
         // real de temporadas/episodios del proveedor, se aplica desde el escaneo.
-        let _ = crate::metadata::apply_episode_cache_to_item(&mut item, self.episode_cache);
+        let remapped = crate::metadata::apply_episode_cache_to_item(&mut item, self.episode_cache);
+        item.episodes_remapped = remapped;
+        if remapped {
+            // Las miniaturas locales de Jellyfin no son fiables tras un remapeo:
+            // se descartan y se usarán las del proveedor o un fotograma real.
+            for ep in &mut item.episodes {
+                if let Some(still) = ep.still.as_deref() {
+                    if !Path::new(still).starts_with(self.stills_dir) {
+                        ep.still = None;
+                    }
+                }
+            }
+        }
         if item.runtime_min.is_none() {
             let avg = item
                 .episodes
@@ -578,6 +598,7 @@ pub fn scan_library(
     existing_items: &[MediaItem],
     snapshot: &JellyfinSnapshot,
     images_dir: &Path,
+    stills_dir: &Path,
     episode_cache: &HashMap<String, Vec<ProviderEpisode>>,
     jellyfin_people_dir: Option<&Path>,
     people_cache_dir: &Path,
@@ -614,6 +635,7 @@ pub fn scan_library(
             existing_by_id: &existing_by_id,
             snapshot,
             images_dir,
+            stills_dir,
             episode_cache,
             jellyfin_people_dir,
             people_cache_dir,
@@ -754,7 +776,7 @@ mod tests {
         ];
         let images = root.join("images");
         let snap = JellyfinSnapshot::default();
-        let outcome = scan_library(&folders, &[], &snap, &images, &HashMap::new(), None, &images.join("people"), |_| {});
+        let outcome = scan_library(&folders, &[], &snap, &images, &images.join("episode-stills"), &HashMap::new(), None, &images.join("people"), |_| {});
         assert_eq!(outcome.items.len(), 4);
         let klaus = outcome.items.iter().find(|i| i.title == "Klaus").unwrap();
         assert_eq!(klaus.year, Some(2019));
@@ -797,7 +819,7 @@ mod tests {
             },
         );
         let folders = vec![LibraryFolder { id: "fd1".into(), path: path_to_string(&movies), kind: FolderKind::Movies, added_at: 1, available: true, item_count: 0 }];
-        let outcome = scan_library(&folders, &[], &snap, &root.join("images"), &HashMap::new(), None, &root.join("people"), |_| {});
+        let outcome = scan_library(&folders, &[], &snap, &root.join("images"), &root.join("episode-stills"), &HashMap::new(), None, &root.join("people"), |_| {});
         assert_eq!(outcome.matched_movies, 1);
         let item = &outcome.items[0];
         assert_eq!(item.title, "Backrooms");
@@ -814,12 +836,12 @@ mod tests {
         touch(&movies.join("Film").join("Film (2020).mp4"), 64);
         let folders = vec![LibraryFolder { id: "fd".into(), path: path_to_string(&movies), kind: FolderKind::Movies, added_at: 1, available: true, item_count: 0 }];
         let snap = JellyfinSnapshot::default();
-        let first = scan_library(&folders, &[], &snap, &root.join("images"), &HashMap::new(), None, &root.join("people"), |_| {});
+        let first = scan_library(&folders, &[], &snap, &root.join("images"), &root.join("episode-stills"), &HashMap::new(), None, &root.join("people"), |_| {});
         let mut existing = first.items[0].clone();
         existing.title = "Film enriquecida".into();
         existing.metadata_source = "tmdb".into();
         existing.overview = Some("Overview TMDB".into());
-        let second = scan_library(&folders, &[existing], &snap, &root.join("images"), &HashMap::new(), None, &root.join("people"), |_| {});
+        let second = scan_library(&folders, &[existing], &snap, &root.join("images"), &root.join("episode-stills"), &HashMap::new(), None, &root.join("people"), |_| {});
         assert_eq!(second.items[0].title, "Film enriquecida");
         assert_eq!(second.items[0].metadata_source, "tmdb");
         let _ = fs::remove_dir_all(&root);

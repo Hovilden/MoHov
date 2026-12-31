@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { Bin, Clapperboard, Play, Star, Tv } from "@keyline-icons/react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { Bin, Clapperboard, HardDrive, Play, Star, Tv } from "@keyline-icons/react";
 import { SmartImage } from "./Artwork";
 import { getEpisodeStill } from "../lib/stills";
 import { ActionMenu } from "./ActionMenu";
 import { DeleteMediaDialog } from "./DeleteMediaDialog";
-import { episodeCode, fallbackGradient, formatRemaining, formatTime, mediaCountLabel, progressPercent } from "../lib/format";
+import { episodeCode, fallbackGradient, formatBytes, formatRemaining, formatTime, mediaCountLabel, progressPercent } from "../lib/format";
 import type { Episode, MediaSummary, ProgressEntry } from "../lib/types";
 
 export function PosterFallback({ title, kind, subtle }: { title: string; kind?: "movie" | "series"; subtle?: boolean }) {
@@ -28,8 +29,81 @@ interface PosterCardProps {
   eager?: boolean;
 }
 
+/** Tooltip propio (sin el título nativo del navegador) que sigue al cursor. */
+function useMediaTip() {
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const posRef = useRef({ x: 0, y: 0 });
+  const activeRef = useRef(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  const clear = () => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+  };
+  useEffect(() => () => clear(), []);
+  return {
+    pos,
+    handlers: {
+      onPointerEnter: (e: ReactPointerEvent) => {
+        if (e.pointerType !== "mouse") return;
+        posRef.current = { x: e.clientX, y: e.clientY };
+        clear();
+        timerRef.current = window.setTimeout(() => {
+          activeRef.current = true;
+          setPos(posRef.current);
+        }, 110);
+      },
+      onPointerMove: (e: ReactPointerEvent) => {
+        if (e.pointerType !== "mouse") return;
+        posRef.current = { x: e.clientX, y: e.clientY };
+        if (activeRef.current) setPos(posRef.current);
+      },
+      onPointerLeave: () => {
+        activeRef.current = false;
+        clear();
+        setPos(null);
+      },
+      onPointerCancel: () => {
+        activeRef.current = false;
+        clear();
+        setPos(null);
+      },
+    },
+  };
+}
+
+function MediaHoverTip({ item, x, y }: { item: MediaSummary; x: number; y: number }) {
+  const width = 270;
+  const height = 92;
+  const left = Math.min(Math.max(8, x + 16), Math.max(8, window.innerWidth - width - 8));
+  const top = y + 18 + height > window.innerHeight - 8 ? Math.max(8, y - height - 12) : y + 18;
+  return createPortal(
+    <div className="media-tip" style={{ left, top }} role="tooltip">
+      <div className="media-tip-head">
+        {item.kind === "series" ? <Tv size={13} /> : <Clapperboard size={13} />}
+        <strong>{item.title}</strong>
+      </div>
+      <div className="media-tip-meta">
+        {[item.year, item.kind === "series" ? "Serie" : "Película", item.kind === "series" && item.episodeCount ? `${item.episodeCount} episodios` : null]
+          .filter(Boolean)
+          .join(" · ")}
+      </div>
+      {item.fileSize ? (
+        <div className="media-tip-size">
+          <HardDrive size={13} />
+          <strong>{formatBytes(item.fileSize)}</strong>
+          <span>en disco</span>
+        </div>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
+
 export function PosterCard({ item, progress, showRating = true, onOpen, eager }: PosterCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const tip = useMediaTip();
   const grad = fallbackGradient(item.title);
   const pct = progressPercent(progress);
   const metaParts: string[] = [];
@@ -45,8 +119,8 @@ export function PosterCard({ item, progress, showRating = true, onOpen, eager }:
       <button
         className="poster-open"
         onClick={() => onOpen(item.id)}
-        title={`${item.title}${item.year ? ` (${item.year})` : ""}`}
         aria-label={`Ver detalles de ${item.title}`}
+        {...tip.handlers}
       >
         <div className="poster-art" style={{ background: `linear-gradient(155deg, ${grad.from}, ${grad.to})` }}>
           <SmartImage
@@ -93,8 +167,9 @@ export function PosterCard({ item, progress, showRating = true, onOpen, eager }:
           },
         ]}
       />
+      {tip.pos && <MediaHoverTip item={item} x={tip.pos.x} y={tip.pos.y} />}
       <DeleteMediaDialog
-        target={deleteOpen ? { id: item.id, title: item.title, kind: item.kind, folderPath: item.folderPath, episodeCount: item.episodeCount } : null}
+        target={deleteOpen ? { id: item.id, title: item.title, kind: item.kind, folderPath: item.folderPath, episodeCount: item.episodeCount, sizeBytes: item.fileSize } : null}
         onClose={() => setDeleteOpen(false)}
       />
     </div>
@@ -109,11 +184,12 @@ interface LandscapeCardProps {
 
 export function LandscapeCard({ item, entry, onOpen }: LandscapeCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const tip = useMediaTip();
   const grad = fallbackGradient(item.title);
   const pct = progressPercent(entry);
   return (
     <div className="landscape-card">
-      <button className="landscape-open" onClick={() => onOpen(item.id)} title={`Continuar ${item.title}`}>
+      <button className="landscape-open" onClick={() => onOpen(item.id)} aria-label={`Continuar ${item.title}`} {...tip.handlers}>
         <div className="landscape-art" style={{ background: `linear-gradient(135deg, ${grad.from}, ${grad.to})` }}>
           <SmartImage
             src={item.backdrop || item.poster}
@@ -154,8 +230,9 @@ export function LandscapeCard({ item, entry, onOpen }: LandscapeCardProps) {
           },
         ]}
       />
+      {tip.pos && <MediaHoverTip item={item} x={tip.pos.x} y={tip.pos.y} />}
       <DeleteMediaDialog
-        target={deleteOpen ? { id: item.id, title: item.title, kind: item.kind, folderPath: item.folderPath, episodeCount: item.episodeCount } : null}
+        target={deleteOpen ? { id: item.id, title: item.title, kind: item.kind, folderPath: item.folderPath, episodeCount: item.episodeCount, sizeBytes: item.fileSize } : null}
         onClose={() => setDeleteOpen(false)}
       />
     </div>

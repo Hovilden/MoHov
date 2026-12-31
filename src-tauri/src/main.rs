@@ -81,6 +81,7 @@ fn main() {
             commands::open_in_explorer,
             commands::open_external,
             commands::ensure_episode_still,
+            commands::estimate_delete_size,
             commands::window_show,
             commands::window_hide_to_tray,
             commands::app_quit,

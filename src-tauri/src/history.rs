@@ -97,6 +97,7 @@ pub fn build_entry(
         watched,
         rating: if is_movie { previous.and_then(|p| p.rating) } else { None },
         seasons,
+        size_bytes: item.file_size.or_else(|| previous.and_then(|p| p.size_bytes)),
         updated_at: now,
         deleted_at: None,
     }
