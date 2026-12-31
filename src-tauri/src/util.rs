@@ -322,12 +322,35 @@ pub fn parse_title_from_filename(file_stem: &str) -> (String, Option<i32>) {
     (title, year)
 }
 
-/// Limpia el título de un episodio quitando el nombre de la serie, códigos S01E02 y ruido.
+/// Quita etiquetas entre corchetes, paréntesis o llaves (grupo de fansub,
+/// calidad, etc.) y normaliza los espacios resultantes.
+fn strip_release_tags(input: &str) -> String {
+    let bracket = Regex::new(r"[\[\(\{][^\]\)\}]*[\]\)\}]").unwrap();
+    let without = bracket.replace_all(input, " ");
+    without.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Recorta el nombre a partir de la primera marca técnica conocida
+/// (1080p, x264, WEB-DL, audio 5.1…), que nunca forma parte del episodio.
+fn strip_tech_suffix(input: &str) -> String {
+    let tech = Regex::new(
+        r"(?i)(?:[\s._-]+)(?:2160p|1080p|1080i|720p|576p|480p|4k|uhd|web[-. ]?dl|webrip|bluray|blu[-. ]?ray|bdrip|brrip|dvdrip|hdtv|remux|x264|x265|h\.?264|h\.?265|hevc|av1|10bit|8bit|5\.1|7\.1|aac|ac3|eac3|dts|truehd|atmos|dual|latino|castellano|spanish|subs?|subbed|dubbed)(?:[\s._-]|$)",
+    )
+    .unwrap();
+    match tech.find(input) {
+        Some(m) => input[..m.start()].trim().to_string(),
+        None => input.trim().to_string(),
+    }
+}
+
+/// Limpia el título de un episodio quitando etiquetas de grupo, el nombre de la
+/// serie, códigos S01E02 / T01E02 / 1x02 / Episodio 7, números sueltos y ruido.
 pub fn clean_episode_title(file_stem: &str, series_title: &str) -> String {
-    let mut s = file_stem.to_string();
+    // Las etiquetas tipo [Daemon Anime] o [Akira] suelen rodear el nombre real.
+    let mut s = strip_release_tags(file_stem);
     let norm_series = normalize_title(series_title);
     // Si el nombre del archivo empieza con la serie (o una versión con puntos), cortarla.
-    let prefix_re = Regex::new(&format!(r"(?i)^\s*{}\s*[-–—_.]*\s*", regex::escape(series_title))).unwrap();
+    let prefix_re = Regex::new(&format!(r"(?i)^\s*{}\s*[-–—_.:]*\s*", regex::escape(series_title))).unwrap();
     s = prefix_re.replace(&s, "").to_string();
     // Algunos nombres usan puntos en vez de espacios: comparar normalizado.
     if normalize_title(&s).starts_with(&norm_series) && !norm_series.is_empty() {
@@ -348,14 +371,20 @@ pub fn clean_episode_title(file_stem: &str, series_title: &str) -> String {
             s = s[idx..].to_string();
         }
     }
-    let code_re = Regex::new(r"(?i)\b(?:s\d{1,2}[ ._-]?e\d{1,3}|t\d{1,2}[ ._-]?e\d{1,3}|\d{1,2}x\d{1,3}|episodio\s*\d+|ep\.?\s*\d+|cap[ií]tulo\s*\d+)\b").unwrap();
+    let code_re = Regex::new(
+        r"(?i)\b(?:s\d{1,2}[ ._-]*e(?:p)?[ ._-]?\d{1,3}|t\d{1,2}[ ._-]*e(?:p)?[ ._-]?\d{1,3}|\d{1,2}\s*x\s*\d{1,3}|(?:temporada|season)\s*\d{1,2}\s*(?:[-–—:]\s*)?(?:(?:episodio|episode|cap[ií]tulo|cap|ep|e)\.?\s*)?\d{1,4}|(?:episodio|episode|cap[ií]tulo|cap|ep)\.?\s*[_-]?\s*\d{1,4}|#\s*\d{1,4})\b",
+    )
+    .unwrap();
     s = code_re.replace_all(&s, " ").to_string();
-    let dash_ep = Regex::new(r"(?i)\s*[-–—]\s*\d{1,4}\s*$").unwrap();
+    // Separador + número al principio ("- 01 Título") o al final ("Título - 01").
+    let lead_ep = Regex::new(r"(?i)^\s*[-–—]?\s*\d{1,4}(?:\s*v\d+)?\s*(?:[-–—_.:]\s*|\s+)").unwrap();
+    s = lead_ep.replace(&s, "").to_string();
+    let dash_ep = Regex::new(r"(?i)\s*[-–—]\s*\d{1,4}(?:\s*v\d+)?\s*$").unwrap();
     s = dash_ep.replace(&s, "").to_string();
+    let tail_ep = Regex::new(r"(?i)[\s._-]+\d{1,4}(?:\s*v\d+)?\s*$").unwrap();
+    s = tail_ep.replace(&s, "").to_string();
     let sep = Regex::new(r"[._]+").unwrap();
     s = sep.replace_all(&s, " ").to_string();
-    let bracket = Regex::new(r"[\[\(\{][^\]\)\}]*[\]\)\}]").unwrap();
-    s = bracket.replace_all(&s, " ").to_string();
     let mut words: Vec<String> = s.split_whitespace().map(|w| w.trim_matches(|c: char| " -_.,:;".contains(c)).to_string()).collect();
     while let Some(last) = words.last() {
         if noise_token(last) {
@@ -386,36 +415,82 @@ pub fn parse_season_dir(name: &str) -> Option<i32> {
 }
 
 pub fn parse_episode_code(file_stem: &str) -> Option<(Option<i32>, i32)> {
-    let patterns: &[(&str, usize, usize)] = &[
-        (r"(?i)\bs(\d{1,2})[ ._-]*e(\d{1,3})\b", 1, 2),
-        (r"(?i)\bt(\d{1,2})[ ._-]*e(\d{1,3})\b", 1, 2),
-        (r"(?i)(?:^|[\s._-])(\d{1,2})x(\d{1,3})(?:$|[\s._-])", 1, 2),
-        (r"(?i)\b(?:episodio|ep\.?|cap[ií]tulo|cap)\s*[._-]?\s*(\d{1,4})\b", 0, 1),
-        (r"\s[-–—]\s*(\d{1,4})\s*$", 0, 1),
-        (r"(?i)\b(?:ep|e)\s*[._-]?\s*(\d{1,4})\b", 0, 1),
+    let valid_episode = |ep: i32| ep > 0 && ep < 1900;
+
+    // 1) Códigos con temporada explícita. Se prueban sobre el nombre original
+    //    para reconocer también [S01E02] aunque esté entre corchetes.
+    let season_patterns: &[(&str, usize, usize)] = &[
+        (r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[\s._-]*e(?:p)?[\s._-]?(\d{1,3})(?:[^a-z0-9]|$)", 1, 2),
+        (r"(?i)(?:^|[^a-z0-9])t(\d{1,2})[\s._-]*e(?:p)?[\s._-]?(\d{1,3})(?:[^a-z0-9]|$)", 1, 2),
+        (r"(?i)(?:^|[^a-z0-9])(\d{1,2})\s*x\s*(\d{1,3})(?:[^a-z0-9]|$)", 1, 2),
+        (
+            r"(?i)\b(?:temporada|season)\s*(\d{1,2})[\s._-]*(?:episodio|episode|cap[ií]tulo|cap|ep|e)\.?[\s._-]?(\d{1,4})\b",
+            1,
+            2,
+        ),
     ];
-    for (pat, season_group, ep_group) in patterns {
+    for (pat, season_group, ep_group) in season_patterns {
         let re = Regex::new(pat).unwrap();
         if let Some(c) = re.captures(file_stem) {
             let ep = c.get(*ep_group).and_then(|m| m.as_str().parse::<i32>().ok());
-            let season = if *season_group > 0 {
-                c.get(*season_group).and_then(|m| m.as_str().parse::<i32>().ok())
-            } else {
-                None
-            };
+            let season = c.get(*season_group).and_then(|m| m.as_str().parse::<i32>().ok());
             if let Some(ep) = ep {
-                if ep > 0 {
+                if valid_episode(ep) {
                     return Some((season, ep));
                 }
             }
         }
     }
-    // Último recurso: número final tras separador, p. ej. "Serie - 012"
-    let tail = Regex::new(r"[._\s-](\d{1,4})\s*$").unwrap();
-    if let Some(c) = tail.captures(file_stem) {
+
+    // 2) Número de episodio en solitario dentro de corchetes/paréntesis:
+    //    "[01]", "[12v2]", "(Ep 05)". No confunde años de 4 cifras ni "[1080p]".
+    let bracket_ep = Regex::new(r"(?i)[\[\(\{]\s*(?:#|ep?\.?\s*|cap[ií]tulo\s*|cap\s*)?(\d{1,3})(?:\s*v\d+)?\s*[\]\)\}]").unwrap();
+    if let Some(c) = bracket_ep.captures(file_stem) {
         if let Some(ep) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
-            if ep > 0 && ep < 2000 {
+            if valid_episode(ep) {
                 return Some((None, ep));
+            }
+        }
+    }
+
+    // 3) Patrones de episodio único sobre el nombre sin etiquetas ni marcas técnicas.
+    let no_tags = strip_release_tags(file_stem);
+    let cleaned = strip_tech_suffix(&no_tags);
+    let mut candidates: Vec<&str> = Vec::new();
+    if !cleaned.is_empty() {
+        candidates.push(cleaned.as_str());
+    }
+    if !no_tags.is_empty() && candidates.first().copied() != Some(no_tags.as_str()) {
+        candidates.push(no_tags.as_str());
+    }
+    // El original solo como último recurso (puede contener etiquetas).
+    if candidates.first().copied() != Some(file_stem) {
+        candidates.push(file_stem);
+    }
+
+    let single_patterns: &[&str] = &[
+        // "Episodio 7", "Episode 7", "Capítulo 7", "Cap 7", "Ep. 7"
+        r"(?i)\b(?:episodio|episode|cap[ií]tulo|cap|ep)\.?\s*[._-]?\s*(\d{1,4})\b",
+        // "E07", "E 07"
+        r"(?i)\b(?:ep|e)[\s._-]?(\d{1,4})\b",
+        // "#07"
+        r"#\s*(\d{1,4})\b",
+        // "Serie - 07", "Serie – 07", "Serie — 07v2"
+        r"(?i)(?:^|[\s._-])[-–—]\s*(\d{1,4})(?:\s*v\d+)?\s*$",
+        // "Serie 07", "Serie_07", "Serie.07v2"
+        r"(?i)[\s._-](\d{1,4})(?:\s*v\d+)?\s*$",
+        // "07 - Serie", "07. Serie"
+        r"^\s*(\d{1,3})(?:\s*v\d+)?\s*[-–—._)]\s*",
+    ];
+    for candidate in candidates {
+        for pat in single_patterns {
+            let re = Regex::new(pat).unwrap();
+            if let Some(c) = re.captures(candidate) {
+                if let Some(ep) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    if valid_episode(ep) {
+                        return Some((None, ep));
+                    }
+                }
             }
         }
     }
@@ -482,6 +557,47 @@ mod tests {
         assert_eq!(parse_episode_code("Show S02E11 1080p"), Some((Some(2), 11)));
         assert_eq!(parse_episode_code("Show 1x02"), Some((Some(1), 2)));
         assert_eq!(parse_episode_code("Show - Episodio 07"), Some((None, 7)));
+    }
+
+    #[test]
+    fn parses_many_episode_naming_styles() {
+        // Fansub con etiquetas delante y detrás (caso Shaman King).
+        assert_eq!(parse_episode_code("[Daemon Anime] Shaman King - 01 [Akira]"), Some((None, 1)));
+        assert_eq!(parse_episode_code("[Daemon Anime] Shaman King - 40 [Akira]"), Some((None, 40)));
+        // Etiquetas de calidad y grupo al final.
+        assert_eq!(parse_episode_code("[SubsPlease] Show - 12 (1080p) [ABCD1234]"), Some((None, 12)));
+        assert_eq!(parse_episode_code("Show 07 [1080p]"), Some((None, 7)));
+        assert_eq!(parse_episode_code("Show - 13 [WEB-DL][x264]"), Some((None, 13)));
+        // Número entre corchetes.
+        assert_eq!(parse_episode_code("Show [05]"), Some((None, 5)));
+        assert_eq!(parse_episode_code("Show [12v2]"), Some((None, 12)));
+        // Formatos de temporada y episodio.
+        assert_eq!(parse_episode_code("Show T1E1"), Some((Some(1), 1)));
+        assert_eq!(parse_episode_code("Show T01 E02"), Some((Some(1), 2)));
+        assert_eq!(parse_episode_code("Show T02-E03"), Some((Some(2), 3)));
+        assert_eq!(parse_episode_code("Show T1 EP4"), Some((Some(1), 4)));
+        assert_eq!(parse_episode_code("Show Temporada 2 Capítulo 3"), Some((Some(2), 3)));
+        assert_eq!(parse_episode_code("Show Season 1 Episode 4"), Some((Some(1), 4)));
+        assert_eq!(parse_episode_code("Show 03x07"), Some((Some(3), 7)));
+        // Etiquetas de episodio y números sueltos.
+        assert_eq!(parse_episode_code("Show Ep. 09"), Some((None, 9)));
+        assert_eq!(parse_episode_code("Show E10"), Some((None, 10)));
+        assert_eq!(parse_episode_code("Show #11"), Some((None, 11)));
+        assert_eq!(parse_episode_code("Show 12v2"), Some((None, 12)));
+        assert_eq!(parse_episode_code("01 - Show"), Some((None, 1)));
+        assert_eq!(parse_episode_code("07. Show"), Some((None, 7)));
+        // No confundir años ni resoluciones con episodios.
+        assert_eq!(parse_episode_code("Show (2019)"), None);
+        assert_eq!(parse_episode_code("Show 1080p"), None);
+        assert_eq!(parse_episode_code("Blade Runner 2049"), None);
+    }
+
+    #[test]
+    fn cleans_fansub_episode_titles() {
+        assert_eq!(clean_episode_title("[Daemon Anime] Shaman King - 01 [Akira]", "Shaman King"), "");
+        assert_eq!(clean_episode_title("[SubsPlease] Show - 12 [Akira] (1080p)", "Show"), "");
+        assert_eq!(clean_episode_title("[Group] Show T1E4 The Long Night [1080p]", "Show"), "The Long Night");
+        assert_eq!(clean_episode_title("Show - 05 The Title", "Show"), "The Title");
     }
 
     #[test]

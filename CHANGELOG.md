@@ -3,7 +3,42 @@
 Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [1.1.3] — 31 de diciembre de 2026 (versión actual)
+## [1.1.4] — 31 de diciembre de 2026 (versión actual)
+
+### MoHov como aplicación independiente: Jellyfin es opcional
+- **README, pantalla «Sobre MoHov», Inicio, Configuración y textos del backend** replanteados para presentar MoHov como una biblioteca y reproductor que funciona por sí solo: eliges tus carpetas de medios, la app identifica los títulos, descarga portadas y metadatos y los reproduce. Jellyfin se describe como una integración opcional, no como requisito.
+- Si no hay Jellyfin instalado, la app funciona igual: no se muestra ningún error ni requisito, y el estado vacío de Inicio explica el flujo completo.
+- **Inicio vacío**: el botón **Añadir carpeta** abre directamente el modal de selección de carpeta (tipo Películas / Series / Mixta, selector nativo y botón «Añadir y escanear»), sin obligar a pasar antes por Configuración.
+- **Configuración → Biblioteca**: las secciones de **Carpetas de la biblioteca** y **Metadatos e imágenes automáticos** aparecen primero; la tarjeta de Jellyfin queda al final como **«Jellyfin (opcional)»** con una explicación de que no es necesaria.
+- La tarjeta «Sobre MoHov» se actualizó también con los cambios recientes: Original por defecto, calificaciones 0–10, alta de películas por búsqueda web e integración opcional con Jellyfin.
+
+### Bandeja: corregidas las ventanas duplicadas al pulsar muchas veces
+- Causa: cada clic en el icono de la bandeja (y cada instancia secundaria) lanzaba un hilo que podía crear o destruir la ventana a la vez que otro; la carrera podía dejar una segunda ventana huérfana que no respondía a los botones superiores.
+- Las operaciones de ventana (`Show`, `Hide`, `Toggle`) se envían ahora a un **único hilo trabajador** (`mohov-window-ops`) que las ejecuta en serie; el icono de bandeja usa `toggle_main_window` con un antirrebote de 350 ms y tanto la bandeja como la instancia única solo encolan la orden.
+- Verificado con 6 instancias secundarias lanzadas con 40 ms de separación y con 6 llamadas rápidas de mostrar/ocultar: queda un único proceso y una única ventana principal, sin ventanas huérfanas.
+
+### Detección de episodios: muchos más formatos y Shaman King corregido
+- `parse_episode_code` reconoce ahora, además de `S01E02`, `T01E02`, `1x02`, `Episodio 7`, etc.:
+  - nombres con etiquetas de fansub delante y detrás (`[Daemon Anime] Shaman King - 01 [Akira]`, `[SubsPlease] Serie - 12 (1080p) [ABCD1234]`);
+  - etiquetas de calidad/códec al final (`Serie - 13 [WEB-DL][x264]`, `Serie 07 [1080p]`);
+  - números entre corchetes (`[05]`, `[12v2]`), `#11`, `E10`, `Ep. 09`, `12v2`;
+  - `Temporada 2 Capítulo 3`, `Season 1 Episode 4`, `T1 EP4`, `T01 E02`, `T1E1`;
+  - números al principio (`01 - Serie`, `07. Serie`) y al final (`Serie - 07`, `Serie 07`).
+- `clean_episode_title` limpia primero las etiquetas entre corchetes/paréntesis, el nombre de la serie, los códigos y los números sueltos, para que los episodios sin título propio no hereden el nombre del archivo como título.
+- **Shaman King**: sus 40 archivos `[Daemon Anime] Shaman King - 01 [Akira].mp4` … `- 40` se detectan ahora como **Temporada 1, episodios 1–40** (antes la serie aparecía con 0 episodios).
+- Las series con episodios locales sin título propio («Episodio N») consultan la lista del proveedor (Cinemeta/TVmaze) y completan **títulos y sinopsis por temporada/episodio** sin alterar la numeración local (`apply_provider_metadata_by_code`); los episodios de Shaman King quedaron con sus títulos en español.
+- Nuevas pruebas unitarias de formatos de episodio y limpieza de títulos: 2 funciones nuevas, **28 pruebas Rust** en total.
+
+### Historial: cuadrícula en mosaico sin huecos entre filas
+- La cuadrícula del Historial pasa de `grid` (donde una tarjeta alta como Yu-Gi-Oh! creaba un hueco enorme bajo las películas de su fila) a **columnas CSS en mosaico** (`columns: 2`; 3 columnas en pantallas de 1500 px o más; 1 columna por debajo de 860 px) con `break-inside: avoid` y separación de 16 px.
+- Las tarjetas fluyen verticalmente dentro de cada columna: Encanto y Backrooms quedan una debajo de otra con solo el margen normal, sin el espacio vacío que dejaba la fila de la serie.
+- El espaciado y las tarjetas mantienen su diseño; el cambio solo afecta a la colocación.
+
+### Versión y documentación
+- Versión **1.1.4** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` y Android (`versionName 1.1.4`, `versionCode 5`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md` y capturas actualizados; instalador `MoHov_1.1.4_x64-setup.exe` y APK regenerados.
+
+## [1.1.3] — 31 de diciembre de 2026
 
 ### Historial: añadir películas mediante búsqueda web
 - El botón **«Añadir película»** del Historial ya no pide título, año ni póster a mano: abre un buscador que consulta **Cinemeta** (películas) al pulsar **Buscar** o `Enter`.

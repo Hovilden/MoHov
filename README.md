@@ -4,7 +4,7 @@
 
 ![Inicio de MoHov](docs/capturas/inicio.png)
 
-MoHov es una aplicación de escritorio para Windows que convierte tus carpetas de películas y series en una biblioteca cinematográfica lista para usar. Abres el programa y reproducir: sin usuarios, sin contraseñas, sin servidores intermedios y sin páginas web disfrazadas de reproductor.
+MoHov es una aplicación de escritorio para Windows que convierte tus carpetas de películas y series en una biblioteca cinematográfica lista para usar. **Funciona por sí sola, sin Jellyfin, sin cuentas y sin servidores**: eliges tus carpetas, MoHov identifica cada título, descarga portadas y metadatos, y lo reproduce todo con su propio reproductor.
 
 Construida con **Rust + Tauri 2 + React**, con un reproductor nativo basado en **libmpv** (misma arquitectura que [OpenPlayer](https://github.com/AreChen/OpenPlayer)) y mejora gráfica neuronal en tiempo real mediante **Anime4K v4** y **ArtCNN**.
 
@@ -14,17 +14,17 @@ Construida con **Rust + Tauri 2 + React**, con un reproductor nativo basado en *
 
 | Área | Qué incluye |
 | --- | --- |
-| **Biblioteca local** | Escanea películas, series, temporadas y episodios. Detecta `S01E02`, `T01-E02`, `1x02`, `Episodio 7` y numeración correlativa (`Serie - 001`). |
-| **Jellyfin** | Al primer arranque lee la configuración local de Jellyfin en modo de solo lectura, añade sus carpetas de Películas y Series y reutiliza metadatos e imágenes ya descargados. No inicia sesión ni modifica el servidor. |
-| **Metadatos e imágenes** | Identifica títulos nuevos y descarga pósters, fondos, logos, sinopsis, reparto, géneros y clasificación desde **Cinemeta** y **TVmaze**; con una clave opcional de **TMDB** obtiene los textos en español. Las fichas muestran **fotos de los actores**: se reutilizan las de Jellyfin (`metadata/People`), las de TVmaze para series y las de TMDB si hay clave. |
+| **Biblioteca local** | Añade tus carpetas de películas, series o mixtas desde Inicio o Configuración → Biblioteca. Escanea películas, series, temporadas y episodios y reconoce múltiples formatos: `T1E1`, `T01-E02`, `S01E02`, `1x02`, `Episodio 7`, `Capítulo 7`, `Ep. 7`, `E07`, `Serie - 01`, `Serie 07`, `[Grupo] Serie - 01 [etiqueta]`, numeración correlativa (`Serie - 001`) y episodios en subcarpetas `Season 1` / `Temporada 1`. |
+| **Identificación y portadas** | Identifica automáticamente títulos nuevos y descarga pósters, fondos, logos, sinopsis, reparto, géneros y clasificación desde **Cinemeta** y **TVmaze**; con una clave opcional de **TMDB** obtiene los textos en español. No hace falta ninguna otra aplicación instalada. Las series con episodios sin título reciben los nombres y sinopsis del catálogo. |
+| **Jellyfin (opcional)** | Si ya usas Jellyfin en este equipo, MoHov puede leer su configuración local en modo de solo lectura, reutilizar sus carpetas de Películas y Series y aprovechar los metadatos e imágenes ya descargados. Si no tienes Jellyfin, no necesitas configurar nada de esto. |
 | **Búsqueda** | Búsqueda local difusa (sin distinguir mayúsculas, acentos ni signos) por título, género, año o sinopsis, y búsqueda en catálogos públicos en línea. |
 | **Reproductor flotante** | El video ocupa toda la ventana en una superficie nativa (**libmpv `gpu-next`**) y la interfaz flota encima en capas translúcidas que se ocultan con la inactividad: clic para pausar, doble clic para pantalla completa, episodio anterior/siguiente, audio/subtítulos/mejora en paneles flotantes, decodificación por hardware (D3D11VA/NVDEC), reanudación y «Continuar viendo». |
 | **Saltos inteligentes** | Detección automática de **introducciones, resúmenes y endings/créditos** con IntroDB (API pública, caché local). El salto **nunca es automático**: aparece un botón flotante («Saltar introducción / resumen / créditos») y solo actúa al pulsarlo. Al pulsar «Saltar créditos» en una película —o al terminar de forma natural— se abre la calificación. |
 | **Mejora gráfica** | Presets **Anime4K v4** (Equilibrado, Máxima, Limpieza), **Cine · Nitidez** (ArtCNN + KrigBilateral), modo **Automático** (Anime4K en animación) y **Original**, que es el ajuste por defecto. Se cambia al instante con la tecla `E` sin recodificar archivos. En una **serie**, el preset elegido en el reproductor se recuerda para sus siguientes episodios; en **películas** el cambio es solo para esa reproducción y nunca se contagia a otros títulos. |
-| **Historial y calificaciones** | Una ficha por título con una única imagen copiada a `cache/history`: películas con estado Visto / No visto y calificación de **0 a 10 estrellas**; series resumidas **por temporadas** (nunca por episodios) con estado y estrellas por temporada. Al terminar una película o una temporada se pide la calificación. Botón **«Añadir película»**: buscas en el catálogo en línea (Cinemeta), eliges el resultado, se **descarga su póster automáticamente** y le pones de 0 a 10 estrellas. |
+| **Historial y calificaciones** | Una ficha por título con una única imagen copiada a `cache/history`: películas con estado Visto / No visto y calificación de **0 a 10 estrellas**; series resumidas **por temporadas** (nunca por episodios) con estado y estrellas por temporada. Al terminar una película o una temporada se pide la calificación. Botón **«Añadir película»**: buscas en el catálogo en línea (Cinemeta), eliges el resultado, se **descarga su póster automáticamente** y le pones de 0 a 10 estrellas. La cuadrícula usa columnas en mosaico para aprovechar el espacio. |
 | **Borrado seguro** | Menú de tres puntos en tarjetas y fichas para **borrar del disco** con confirmación explícita. El título pasa al Historial (visto o no visto) con su póster; las series borran su carpeta completa y dejan una sola ficha. |
 | **Servidor local y Android** | Opción «Servidor local» (puerto 17876) para ver la biblioteca por Wi-Fi desde la app **MoHov para Android** (APK incluido en el instalador y descargable en `/app.apk`) o desde Chrome. Streaming directo con Range, carátulas, detalle por temporadas y sincronización de progreso. |
-| **Sistema** | Inicio automático con Windows, minimizado en la bandeja al arrancar con Windows, instancia única, cerrar a bandeja, ventana sin bordes con controles propios (también dentro del reproductor). En la bandeja la ventana y WebView2 se destruyen por completo (solo queda el proceso Rust, ~2–3 MB de memoria de trabajo) y se recrean al volver a abrir. |
+| **Sistema** | Inicio automático con Windows, minimizado en la bandeja al arrancar con Windows, instancia única, cerrar a bandeja, ventana sin bordes con controles propios (también dentro del reproductor). En la bandeja la ventana y WebView2 se destruyen por completo (solo queda el proceso Rust, ~2–3 MB de memoria de trabajo) y se recrean al volver a abrir. Los clics repetidos en la bandeja se serializan para evitar ventanas duplicadas. |
 | **Interfaz** | Iconos **Keyline** (`@keyline-icons/react`), estética sin líneas divisorias, superficies elevadas, radios suaves, texto no seleccionable, entrada breve del contenido de la ficha con el banner estático (sin borde brillante ni artefactos alrededor del marco), navegación con los botones laterales del ratón (atrás/adelante), menú contextual (clic derecho) deshabilitado y dos botones de tres puntos por tarjeta. |
 | **Personalización** | Tema oscuro / claro / automático, 8 perfiles de color, 10 acentos + color personalizado, brillo de interfaz, tamaño de tarjetas, calificaciones, fondos cinematográficos y movimiento reducido, con vista previa en vivo. |
 | **Sobre MoHov** | Versión, estadísticas de la biblioteca, tecnologías, créditos, licencias de terceros y rutas de datos. |
@@ -33,17 +33,28 @@ Capturas de la interfaz en [`docs/capturas`](docs/capturas).
 
 ---
 
-## Lo que se encontró en tu Jellyfin
+## Cómo funciona sin Jellyfin
 
-Análisis realizado sobre `C:\ProgramData\Jellyfin\Server` (servidor **Hovflix**):
+MoHov está pensado para usarse directamente con tus carpetas. Jellyfin es solo una integración opcional.
 
-- `root/default/Películas/options.xml` → `F:\Movies` (42 películas).
-- `root/default/Series/options.xml` → `F:\Series` (6 series, 316 episodios con metadatos).
-- `data/jellyfin.db` → títulos, sinopsis en español, reparto, géneros, calificaciones, IDs IMDb/TMDB/TVDB e imágenes locales.
+### Primeros pasos
 
-MoHov añadió esas dos carpetas automáticamente, copió 144 imágenes (póster, fondo y logo por título) a su propia caché y dejó la biblioteca independiente de Jellyfin. Más detalle en [`docs/ANALISIS_JELLYFIN.md`](docs/ANALISIS_JELLYFIN.md).
+1. Abre MoHov. Si la biblioteca está vacía, pulsa **Añadir carpeta** en Inicio (o ve a **Configuración → Biblioteca**).
+2. Elige la carpeta y su tipo: **Películas** (cada video es una película), **Series** (cada subcarpeta es una serie con temporadas y episodios) o **Mixta** (detecta automáticamente ambas).
+3. MoHov explora la carpeta, reconoce los títulos y episodios, y comienza a reproducir.
+4. Si falta información, la identifica y descarga pósters, fondos, logos, sinopsis, reparto y géneros (Cinemeta y TVmaze por defecto; TMDB opcional para textos en español). También puedes lanzar **Volver a escanear** o **Completar metadatos** desde Configuración → Biblioteca.
+5. Si un título se identificó mal, usa **Corregir metadatos** en su ficha para buscar y elegir el resultado correcto en línea.
 
-> **Numeración absoluta de episodios (Yu-Gi-Oh!):** Jellyfin interpretaba los 224 archivos `Yu-Gi-Oh! Duel Monsters - 001…224` de `Season 1` como temporadas 0/1/2 y aplicaba títulos corridos (un archivo de la posición 163 recibía textos de la posición 63). MoHov detecta que la carpeta usa numeración correlativa global, consulta la lista real de temporadas/episodios en Cinemeta/TVmaze (5 temporadas: 49 + 48 + 47 + 40 + 40 = 224) y recoloca cada archivo en su temporada y episodio reales. Conserva los títulos y sinopsis en español que Jellyfin sí tenía alineados para los episodios 1–99 (aplicados por número, no por la ruta equivocada) y completa el resto con los títulos del proveedor. La lista se guarda en `cache/series-episodes.json`, por lo que los escaneos posteriores son instantáneos.
+### Detección de episodios
+
+- Reconoce códigos como `T1E1`, `T01-E02`, `S01E02`, `1x02`, `Temporada 2 Capítulo 3`, `Season 1 Episode 4`, `Episodio 7`, `Ep. 7`, `E07`, `#11`.
+- Reconoce numeración simple y etiquetas de fansub: `[Grupo] Serie - 01 [etiqueta]`, `Serie - 07`, `Serie 07`, `[05]`, `12v2`, `01 - Serie`, y números entre corchetes.
+- Ignora etiquetas de grupo, calidad y códecs (`[1080p]`, `[Akira]`, `WEB-DL`, `x264`, etc.) sin confundirlos con episodios.
+- Las temporadas se detectan por subcarpetas (`Season 1`, `Temporada 2`, `T1`, `Especiales`). Si una serie usa numeración correlativa global en una sola carpeta (por ejemplo 224 archivos `Serie - 001…224`), MoHov consulta la lista real de temporadas/episodios en Cinemeta/TVmaze y recoloca cada archivo en su temporada y episodio reales. La lista se guarda en `cache/series-episodes.json`.
+
+### Integración opcional con Jellyfin
+
+Si Jellyfin está instalado en el equipo (`C:\ProgramData\Jellyfin\Server`), MoHov lee su configuración en modo de solo lectura, añade sus carpetas de Películas y Series si aún no tienes ninguna y reutiliza los metadatos e imágenes locales que ya descargó. No inicia sesión, no crea usuarios y no modifica el servidor. Si no tienes Jellyfin, esta parte simplemente no se activa y todo funciona igual. Más detalle técnico en [`docs/ANALISIS_JELLYFIN.md`](docs/ANALISIS_JELLYFIN.md).
 
 ---
 
@@ -113,7 +124,7 @@ npm install
 npm run build                 # frontend (tsc + vite)
 cd src-tauri
 cargo build --release         # ejecutable + libmpv-2.dll junto a él
-cargo test                    # 26 pruebas de Rust
+cargo test                    # 28 pruebas de Rust
 cd ..
 npm test                      # 8 pruebas de frontend
 powershell -File scripts\build-android.ps1   # APK release -> src-tauri/resources y instalador

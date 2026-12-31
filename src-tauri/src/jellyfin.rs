@@ -642,7 +642,7 @@ pub fn build_report(
     if !detection.found {
         return JellyfinReport {
             detected: false,
-            message: "No se encontró una instalación de Jellyfin en este equipo. Puedes añadir tus carpetas manualmente.".into(),
+            message: "Jellyfin no está instalado o no se detectó en este equipo. MoHov funciona igual sin él: añade tus carpetas de películas y series y la app identificará los títulos y descargará sus portadas.".into(),
             ..Default::default()
         };
     }

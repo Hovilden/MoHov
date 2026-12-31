@@ -25,11 +25,9 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // El callback llega desde el WndProc del plugin en el hilo principal:
-            // crear la ventana ahí dentro bloquearía el bombeo de mensajes de Tauri,
-            // así que se difiere a otro hilo.
-            let app = app.clone();
-            std::thread::spawn(move || tray::show_main(&app));
+            // Solo encola la orden: el hilo trabajador de ventana la ejecuta fuera
+            // del WndProc del plugin (crear ahí dentro bloqueaba WebView2).
+            tray::show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -87,6 +85,7 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            tray::init_window_worker(handle.clone());
             tray::build_tray(&handle)?;
             // La ventana se crea bajo demanda: si la app arranca minimizada en la
             // bandeja no se inicia WebView2 (consumo de RAM mínimo). En un arranque

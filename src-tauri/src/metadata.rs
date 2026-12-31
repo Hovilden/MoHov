@@ -1054,6 +1054,28 @@ pub fn apply_episode_layout(episodes: &mut Vec<Episode>, provider: &[ProviderEpi
     changed
 }
 
+/// Completa títulos y sinopsis de episodios genéricos emparejando por temporada y
+/// número de episodio (sin alterar la numeración local).
+pub fn apply_provider_metadata_by_code(episodes: &mut [Episode], provider: &[ProviderEpisode]) -> bool {
+    let mut changed = false;
+    for ep in episodes.iter_mut() {
+        let Some(pe) = provider.iter().find(|p| p.season == ep.season && p.episode == ep.episode) else {
+            continue;
+        };
+        if !pe.name.trim().is_empty() && is_generic_episode_title(&ep.title) {
+            ep.title = pe.name.clone();
+            changed = true;
+        }
+        if ep.overview.is_none() {
+            if let Some(overview) = pe.overview.as_ref().filter(|s| !s.trim().is_empty()) {
+                ep.overview = Some(overview.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Aplica la caché de episodios del proveedor si la serie usa numeración absoluta.
 pub fn apply_episode_cache_to_item(item: &mut MediaItem, cache: &HashMap<String, Vec<ProviderEpisode>>) -> bool {
     if item.kind != MediaKind::Series || !is_absolute_episode_numbering(&item.episodes) {
@@ -1188,7 +1210,62 @@ pub fn fill_missing_metadata(
         }
     }
 
-    if total > 0 || has_absolute_series {
+    // Series con episodios detectados localmente pero con títulos genéricos
+    // ("Episodio N"): se consulta la lista del proveedor y se completan por
+    // temporada/episodio sin tocar la numeración.
+    let generic_series: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.kind == MediaKind::Series
+                && !item.episodes.is_empty()
+                && !is_absolute_episode_numbering(&item.episodes)
+                && item.episodes.iter().any(|e| is_generic_episode_title(&e.title))
+                && !episode_cache.contains_key(&episode_cache_key(item))
+                && !episode_cache.contains_key(&item.id)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut fetched_generic = false;
+    for idx in generic_series {
+        let title = items[idx].title.clone();
+        on_progress(ScanProgress {
+            stage: "metadata".into(),
+            message: format!("Completando títulos de episodios de «{}».", title),
+            current: 0,
+            total: 0,
+            done: false,
+            error: None,
+        });
+        match fetch_series_provider_episodes(&client, &items[idx]) {
+            Ok(list) => {
+                let key = episode_cache_key(&items[idx]);
+                let id_key = items[idx].id.clone();
+                episode_cache.insert(key, list.clone());
+                episode_cache.insert(id_key, list);
+                fetched_generic = true;
+            }
+            Err(err) => {
+                warnings.push(format!("«{}»: no se pudieron obtener los títulos de episodios ({})", title, err));
+            }
+        }
+    }
+    for item in items.iter_mut() {
+        if item.kind != MediaKind::Series || item.episodes.is_empty() {
+            continue;
+        }
+        let list = episode_cache
+            .get(&episode_cache_key(item))
+            .or_else(|| episode_cache.get(&item.id))
+            .cloned();
+        if let Some(list) = list {
+            if apply_provider_metadata_by_code(&mut item.episodes, &list) {
+                updated += 1;
+            }
+        }
+    }
+
+    if total > 0 || has_absolute_series || fetched_generic {
         on_progress(ScanProgress {
             stage: "metadata".into(),
             message: "Metadatos actualizados".into(),

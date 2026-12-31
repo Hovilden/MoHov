@@ -10,7 +10,7 @@ import type { AppearanceSettings, FolderKind, LibraryFolder, ServerStatus, Setti
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode; hint: string }> = [
   { id: "appearance", label: "Personalización", icon: <Palette size={16} />, hint: "Tema, color y tarjetas" },
-  { id: "library", label: "Biblioteca", icon: <Folders size={16} />, hint: "Carpetas, Jellyfin y metadatos" },
+  { id: "library", label: "Biblioteca", icon: <Folders size={16} />, hint: "Carpetas, metadatos y Jellyfin opcional" },
   { id: "playback", label: "Reproducción", icon: <PlayCircle size={16} />, hint: "Mejora gráfica y reproductor" },
   { id: "system", label: "Sistema", icon: <Settings2 size={16} />, hint: "Inicio, bandeja y datos" },
 ];
@@ -300,7 +300,7 @@ function AppearanceTab() {
 
 // ───────────────────────── Biblioteca ─────────────────────────
 
-function AddFolderModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AddFolderModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { notify } = useApp();
   const [kind, setKind] = useState<FolderKind>("movies");
   const [path, setPath] = useState("");
@@ -471,7 +471,7 @@ function LibraryTab() {
     : "Nunca";
 
   return (
-    <div className="settings-stack">
+    <div className="settings-stack library-stack">
       <section className="settings-card jellyfin-card">
         <div className="jellyfin-head">
           <div className="jellyfin-icon">
@@ -479,7 +479,7 @@ function LibraryTab() {
           </div>
           <div className="grow">
             <div className="jellyfin-title-row">
-              <h2>Jellyfin</h2>
+              <h2>Jellyfin (opcional)</h2>
               <span className={`status-pill ${jf.detected ? "ok" : "muted"}`}>{jf.detected ? "Detectado" : "No detectado"}</span>
               {jf.serverName && <span className="pill pill-soft">Servidor: {jf.serverName}</span>}
             </div>
@@ -516,7 +516,7 @@ function LibraryTab() {
           </div>
         )}
         <p className="settings-footnote">
-          <ShieldCheck size={13} /> MoHov lee la configuración y la base de datos de Jellyfin en modo de solo lectura. No inicia sesión, no crea usuarios y no modifica tu servidor.
+          <ShieldCheck size={13} /> Si ya usas Jellyfin en este equipo, MoHov reutiliza sus carpetas, metadatos e imágenes en modo de solo lectura. Si no lo usas, no necesitas nada de Jellyfin: añade tus carpetas arriba y MoHov identificará los títulos y descargará sus portadas por su cuenta.
         </p>
       </section>
 
@@ -560,7 +560,7 @@ function LibraryTab() {
               <FolderPlus size={26} />
               <div>
                 <strong>Sin carpetas todavía</strong>
-                <p>Añade una carpeta de películas o series, o vuelve a escanear si Jellyfin está configurado en otro equipo.</p>
+                <p>Añade una carpeta de películas o series: MoHov explorará su contenido, identificará cada título y descargará sus portadas y metadatos automáticamente.</p>
               </div>
             </div>
           )}
@@ -670,10 +670,10 @@ function LibraryTab() {
         </div>
         <div className="provider-chips">
           <span className="provider-chip">
-            <Database size={12} /> Jellyfin local
+            <Globe2 size={12} /> Cinemeta
           </span>
           <span className="provider-chip">
-            <Globe2 size={12} /> Cinemeta
+            <Database size={12} /> Jellyfin (opcional)
           </span>
           <span className="provider-chip">
             <Tv size={12} /> TVmaze

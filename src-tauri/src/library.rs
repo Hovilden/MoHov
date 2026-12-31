@@ -268,7 +268,7 @@ fn run_scan_inner(app: &AppHandle, state: &AppState, fill_missing: bool) -> Resu
         app,
         ScanProgress {
             stage: "discovering".into(),
-            message: "Leyendo la configuración de Jellyfin y las carpetas…".into(),
+            message: "Explorando tus carpetas de medios y preparando la biblioteca…".into(),
             current: 0,
             total: 0,
             done: false,

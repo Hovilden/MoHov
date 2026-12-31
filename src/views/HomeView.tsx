@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Clapperboard, Film, FolderPlus, Info, Librar
 import { useApp } from "../AppContext";
 import { SmartImage } from "../components/Artwork";
 import { LandscapeCard, PosterCard } from "../components/PosterCard";
+import { AddFolderModal } from "./SettingsView";
 import {
   continueWatching,
   formatLongRuntime,
@@ -83,52 +84,56 @@ function Rail({
 }
 
 function HomeSkeleton({ scanning, message }: { scanning: boolean; message?: string }) {
-  const { library, scanProgress, rescan, openSettings, notify } = useApp();
+  const { library, scanProgress, rescan, notify } = useApp();
+  const [addOpen, setAddOpen] = useState(false);
   const progress = scanProgress;
   const pct = progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : null;
   return (
-    <div className="home-empty">
-      <div className="empty-panel">
-        <div className="empty-art">
-          {scanning ? <RefreshCw size={34} className="spin" /> : <LibraryBig size={34} />}
-        </div>
-        <h2>{scanning ? "Preparando tu biblioteca" : "Tu biblioteca está lista para empezar"}</h2>
-        <p>
-          {scanning
-            ? progress?.message || "Leyendo la configuración de Jellyfin, explorando carpetas y descargando metadatos…"
-            : library.jellyfin.detected
-              ? library.jellyfin.message
-              : "MoHov no encontró una instalación de Jellyfin con carpetas configuradas. Añade tus carpetas de películas y series para comenzar."}
-        </p>
-        {scanning && (
-          <div className="boot-progress">
-            <div className={`boot-bar ${pct === null ? "indeterminate" : ""}`}>
-              <i style={pct !== null ? { width: `${pct}%` } : undefined} />
+    <>
+      <div className="home-empty">
+        <div className="empty-panel">
+          <div className="empty-art">
+            {scanning ? <RefreshCw size={34} className="spin" /> : <LibraryBig size={34} />}
+          </div>
+          <h2>{scanning ? "Preparando tu biblioteca" : "Tu biblioteca está lista para empezar"}</h2>
+          <p>
+            {scanning
+              ? progress?.message || "Explorando tus carpetas, identificando títulos y descargando metadatos…"
+              : library.jellyfin.detected
+                ? library.jellyfin.message
+                : "Añade tus carpetas de películas o series: MoHov identificará cada título y descargará sus portadas, sinopsis y reparto automáticamente. No necesitas Jellyfin ni ninguna otra aplicación."}
+          </p>
+          {scanning && (
+            <div className="boot-progress">
+              <div className={`boot-bar ${pct === null ? "indeterminate" : ""}`}>
+                <i style={pct !== null ? { width: `${pct}%` } : undefined} />
+              </div>
+              <span>{pct !== null ? `${pct}%` : "Trabajando…"}</span>
             </div>
-            <span>{pct !== null ? `${pct}%` : "Trabajando…"}</span>
-          </div>
-        )}
-        {!scanning && (
-          <div className="empty-actions">
-            <button className="btn btn-primary" onClick={() => openSettings("library")}>
-              <FolderPlus size={16} /> Añadir carpeta
-            </button>
-            <button
-              className="btn btn-ghost"
-              onClick={async () => {
-                try {
-                  await rescan();
-                } catch (err) {
-                  notify(String(err), "error");
-                }
-              }}
-            >
-              <RefreshCw size={15} /> Volver a escanear
-            </button>
-          </div>
-        )}
+          )}
+          {!scanning && (
+            <div className="empty-actions">
+              <button className="btn btn-primary" onClick={() => setAddOpen(true)}>
+                <FolderPlus size={16} /> Añadir carpeta
+              </button>
+              <button
+                className="btn btn-ghost"
+                onClick={async () => {
+                  try {
+                    await rescan();
+                  } catch (err) {
+                    notify(String(err), "error");
+                  }
+                }}
+              >
+                <RefreshCw size={15} /> Volver a escanear
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+      <AddFolderModal open={addOpen} onClose={() => setAddOpen(false)} />
+    </>
   );
 }
 

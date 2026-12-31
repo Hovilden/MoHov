@@ -12,7 +12,7 @@
 
 | Suite | Comando | Resultado |
 | --- | --- | --- |
-| Backend Rust | `cargo test` (en `src-tauri`) | **26/26** |
+| Backend Rust | `cargo test` (en `src-tauri`) | **28/28** |
 | Frontend | `npm test` | **8/8** |
 | Tipos + build frontend | `npm run build` | OK (tsc + Vite) |
 | Compilación backend | `cargo check` / `cargo build` | OK, sin advertencias |
@@ -51,6 +51,28 @@ Realizadas sobre la app real (WebView2 por CDP + capturas de escritorio Win32 pa
 | Arranque con `--startup` / minimizado | La ventana permanece oculta en la bandeja; el proceso sigue activo |
 | Instalador NSIS y ejecutable release | Instalación silenciosa correcta en `%LOCALAPPDATA%\MoHov` (58,0 MiB); accesos directos, desinstalador y registro de Windows creados; reproduce con Anime4K en release |
 
+## Iteración 6 (versión 1.1.4): app independiente de Jellyfin, ventana de bandeja sin duplicados, episodios multipatrón e historial en mosaico
+
+Pruebas realizadas en la app real (debug y release instalado) sobre el segundo monitor. Los datos del usuario se respaldaron antes de empezar (`library_iter6_user_backup.json` / `config_iter6_user_backup.json`); la biblioteca final conserva **49 títulos, 66 progresos y 4 fichas de historial** (Yu-Gi-Oh! T1 9 / T2 8, Backrooms 7, Ethergalactic 8 y Encanto 6), con Shaman King ya corregida.
+
+| Flujo | Resultado |
+| --- | --- |
+| Shaman King: causa del fallo | Los 40 archivos `[Daemon Anime] Shaman King - 01 [Akira].mp4` … `- 40 [Akira].mp4` no se detectaban porque el número del episodio va tras ` - ` y el nombre termina con la etiqueta `[Akira]`; los patrones anteriores exigían el número al final o un código `S01E02`/`T01E02`. La serie existía (`sr_015d99d7c28195f0`) con `episodes: []`. |
+| Shaman King tras el arreglo | Rescaneo real: la biblioteca pasó de 316 a **356 episodios** (+40). Shaman King muestra **Temporada 1 con 40 episodios** (`T1 E1`–`T1 E40`) y títulos en español del catálogo, p. ej. E1 «Los fantasmas y el misterioso joven», E2 «El samurái que espera», E3 «El otro Shaman», E4 «Posesión al 100%», E40 «La bitácora mágica». Los 66 progresos y las 4 fichas de historial quedaron intactos. |
+| Formatos de episodio | Nuevas pruebas unitarias `parses_many_episode_naming_styles` y `cleans_fansub_episode_titles`: `[Daemon Anime] Shaman King - 01 [Akira]`, `[SubsPlease] Show - 12 (1080p) [ABCD1234]`, `Show 07 [1080p]`, `Show [05]`, `Show [12v2]`, `T1E1`, `T01 E02`, `T02-E03`, `T1 EP4`, `Temporada 2 Capítulo 3`, `Season 1 Episode 4`, `03x07`, `Ep. 09`, `E10`, `#11`, `12v2`, `01 - Show`, `07. Show`; y no confunde `Show (2019)`, `Show 1080p` ni `Blade Runner 2049` con episodios. `cargo test`: **28/28**. |
+| Bandeja: clics repetidos | Se sustituyeron los hilos por evento por un trabajador único (`mohov-window-ops`) con canal `mpsc` y antirrebote de 350 ms. Prueba 1: 6 instancias secundarias lanzadas con 40 ms de separación tras ocultar la app → 1 proceso `mohov`, 6/6 instancias secundarias salieron, 1 ventana principal y `bootstrap` OK. Prueba 2 (debug, comando temporal de prueba): 6 toggles seguidos → ocultó la ventana, 0 procesos WebView2 hijos y CDP cerrado; al reabrir con otra instancia y repetir 6 toggles → volvió a ocultarse sin ventanas huérfanas. Comando temporal retirado antes de la build final. |
+| Bandeja: memoria release 1.1.4 | Visible: 7 procesos, 495,36 MB de working set. Oculto: **1 proceso `mohov.exe`, 2,38 MB de working set**, 25,79 MB privados, 22 hilos, 408 handles, 0 WebView2 hijos. |
+| Historial en mosaico (release 1.1.4, 1320×840) | `getComputedStyle`: `display: block`, `column-count: 2`. Encanto en x=260, y=432, alto 202; Yu-Gi-Oh! justo debajo en y=650 (separación de 16 px); Ethergalactic en x=769, y=432; Backrooms debajo en y=650. Sin el hueco de fila que dejaba la tarjeta alta de Yu-Gi-Oh!; captura actualizada en [`docs/capturas/historial.png`](capturas/historial.png). |
+| App independiente de Jellyfin | En el release, Configuración → Biblioteca muestra en orden: **Carpetas de la biblioteca** (y=203), **Metadatos e imágenes automáticos** (y=505) y **Jellyfin (opcional)** al final (y=906). Inicio vacío abre directamente el modal de añadir carpeta; «Sobre MoHov» y el README presentan Jellyfin como integración opcional y explican el flujo completo sin él. |
+| Pruebas automatizadas y build | `npm run check`: 8/8 frontend y tipos OK; `cargo test`: 28/28 Rust. APK Android 1.1.4 (código 5) compilado con Gradle; se mantiene la limitación conocida de no poder probarlo en un Android 8+ físico/emulado en esta máquina. |
+
+### Build release verificado (versión 1.1.4, final)
+
+- `MoHov_1.1.4_x64-setup.exe` — 61 757 262 bytes (58,90 MiB), NSIS x64, modo `currentUser`. SHA-256: `7CDF71D0C6AF5AA2B7CC6E604BE983469A9C348A730360AD4C6BD8F3E647381C`.
+- `MoHov-android.apk` — 707 026 bytes, `com.mohov.android` **1.1.4 (código 5)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `3ADB2DC05663E460931F05C2616955979446A8FC37913DC82B65CB50E4EF5636`.
+- Instalado en `%LOCALAPPDATA%\MoHov`: `mohov.exe` (18 158 080 bytes, versión 1.1.4, SHA-256 `C97A99B7667123D2ED5AC10AE6C11369AB792056690AF165AC923C56C1451AD2`), `libmpv-2.dll` (125 790 720 bytes), `MoHov-android.apk` (707 026 bytes), `THIRD_PARTY_LICENSES.txt`, `uninstall.exe`.
+- Release instalado comprobado por CDP: versión **1.1.4**, 49 títulos, 66 progresos, 356 episodios, Shaman King con 40 episodios; historial con Encanto 6, Yu-Gi-Oh! (T1 9, T2 8), Ethergalactic 8 y Backrooms 7; `defaultEnhancement=off`, `seriesEnhancements={Yu-Gi-Oh!: anime_fast}`. La app quedó cerrada, sin procesos `mohov`.
+
 ## Iteración 5 (versión 1.1.3): historial por búsqueda web, banner sin borde brillante y bandeja ligera
 
 Pruebas realizadas en la app real (debug y release instalado) en el **segundo monitor** y con el **audio silenciado** cuando hubo reproducción. Los datos del usuario se respaldaron antes de empezar (`library_iter5_user_backup.json` / `config_iter5_user_backup.json`) y se restauraron exactamente al terminar: 47 títulos, 66 progresos y 3 fichas (Yu-Gi-Oh! con T1 9 y T2 8 —estado que ya tenía el usuario al iniciar—, Backrooms 7 y Ethergalactic 8). Las pruebas de alta web usaron «Encanto» como dato QA temporal, eliminado después junto con su póster.
@@ -72,7 +94,7 @@ Pruebas realizadas en la app real (debug y release instalado) en el **segundo mo
 | Datos tras ocultar/volver | `library.json` conserva 47 ítems, 66 progresos y las 3 fichas; `config.json` conserva `defaultEnhancement="off"`, `seriesEnhancements={Yu-Gi-Oh!: anime_fast}`, `startMinimized=true`, `closeToTray=true`, `localServerEnabled=false`, volumen 42 y sin claves `autoSkip*`. |
 | Restauración final | Se restauraron los respaldos de inicio de iteración, se eliminó la caché `cache/history/hs_bbdfcde0cbc51859` y la app quedó cerrada, sin procesos `mohov` en ejecución. |
 
-### Build release verificado (versión 1.1.3, final)
+### Build release verificado (iteración 5, versión 1.1.3)
 
 - `MoHov_1.1.3_x64-setup.exe` — 61 738 266 bytes (58,88 MiB), NSIS x64, modo `currentUser`. SHA-256: `AD5ED3945F6796635105D8BCE1D7FA0B7CD10B0022B5448B437540B0D9B31674`.
 - `MoHov-android.apk` — 707 026 bytes, firmado con la clave de depuración, `com.mohov.android` **1.1.3 (código 4)**, minSdk 26, targetSdk 34, compileSdk 37. SHA-256: `8582F439FD7257632CF96E38C13DBD67D401F445D1D93F81DC929746AF6D1F03`.

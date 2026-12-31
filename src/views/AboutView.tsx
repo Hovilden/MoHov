@@ -16,7 +16,7 @@ const CREDITS: Array<{ name: string; role: string; license: string }> = [
   { name: "Anime4K v4 (bloc97)", role: "Mejora y escalado neuronal en tiempo real para anime", license: "MIT" },
   { name: "ArtCNN (Artoriuz)", role: "Restauración y nitidez de luminancia para imagen real", license: "MIT" },
   { name: "KrigBilateral (Shiandow)", role: "Escalado de crominancia de alta calidad", license: "LGPL-3.0" },
-  { name: "Jellyfin", role: "Origen de la configuración y metadatos locales (solo lectura)", license: "GPL-2.0" },
+  { name: "Jellyfin", role: "Integración opcional para reutilizar metadatos locales (solo lectura)", license: "GPL-2.0" },
   { name: "Cinemeta / Stremio", role: "Catálogo público de búsqueda y arte en línea", license: "Servicio público" },
   { name: "TVmaze", role: "Respaldo de metadatos y fotos de reparto para series", license: "CC BY-SA" },
   { name: "IntroDB", role: "Tiempos de introducción, resumen y créditos de series y películas", license: "Servicio público" },
@@ -118,7 +118,7 @@ export function AboutView() {
               <strong>ArtCNN C4F16_DS + KrigBilateral</strong>: presets «Cine · Nitidez» para imagen real, con denoising, nitidez de luminancia y crominancia de alta calidad.
             </li>
             <li>
-              Se activa solo en animación con el modo <strong>Automático</strong>, o se cambia al instante con la tecla <kbd>E</kbd> y el selector del reproductor.
+              Por defecto se reproduce en <strong>Original</strong>; se activa desde el selector del reproductor o con la tecla <kbd>E</kbd>. En las series la mejora elegida se recuerda para el resto de episodios.
             </li>
           </ul>
           <p className="about-note">
@@ -131,15 +131,17 @@ export function AboutView() {
           <div className="about-card-icon">
             <Database size={19} />
           </div>
-          <h2>Biblioteca, Jellyfin y metadatos</h2>
+          <h2>Biblioteca local y metadatos</h2>
           <p>
-            Al primer arranque MoHov leyó la configuración de tu Jellyfin (<strong>{library.jellyfin.serverName || "servidor local"}</strong>) en modo de solo lectura, añadió
-            sus carpetas de Películas y Series y reutilizó los metadatos e imágenes ya descargados. A partir de ahí la biblioteca es completamente independiente.
+            MoHov funciona por sí solo: añade tus carpetas de películas y series y la aplicación identifica cada título, descarga sus portadas, fondos, sinopsis y
+            reparto, y queda lista para reproducir. Si además tienes Jellyfin instalado, puede reutilizar su configuración e imágenes en modo de solo lectura, pero
+            <strong> no es obligatorio ni necesario</strong>.
           </p>
           <ul className="about-list">
-            <li>Escaneo de películas, series, temporadas y episodios con detección de nombres T01-E02, S01E02, 1x02 y numeración simple.</li>
+            <li>Escaneo de películas, series, temporadas y episodios con detección de nombres T01E02, S01E02, 1x02, Episodio 7, etiquetas de fansub y numeración simple.</li>
             <li>Identificación y descarga automática de pósters, fondos, logos, sinopsis, reparto y géneros desde Cinemeta, TVmaze y TMDB (opcional).</li>
-            <li>Buscador local difuso (sin distinguir mayúsculas ni acentos) y búsqueda en catálogos en línea; corrección manual de coincidencias por título.</li>
+            <li>Historial con alta de películas por búsqueda web, calificaciones de 0 a 10 estrellas y buscador local difuso más catálogos en línea.</li>
+            <li>Integración opcional con Jellyfin: si está instalado en el equipo, reutiliza sus carpetas y metadatos locales sin iniciar sesión ni modificar nada.</li>
           </ul>
         </section>
 
@@ -169,7 +171,7 @@ export function AboutView() {
           <h2>Historial, calificaciones y Wi-Fi</h2>
           <p>
             Cada título terminado o eliminado deja una ficha en el <strong>Historial</strong> con una única imagen. Al llegar a los créditos (o al final de una
-            temporada) puedes calificarlo de 0 a 5 estrellas; las series se resumen por temporadas, nunca por episodios.
+            temporada) puedes calificarlo de 0 a 10 estrellas; las series se resumen por temporadas, nunca por episodios.
           </p>
           <ul className="about-list">
             <li>Tres puntos en tarjetas y fichas para borrar del disco con confirmación; si no lo viste, queda como «No visto».</li>
@@ -190,7 +192,7 @@ export function AboutView() {
             </div>
             <div>
               <span>Backend</span>
-              <strong>Rust 2021 · biblioteca JSON atómica · SQLite (solo lectura de Jellyfin)</strong>
+              <strong>Rust 2021 · biblioteca JSON atómica · SQLite opcional (solo lectura de Jellyfin)</strong>
             </div>
             <div>
               <span>Reproductor</span>
