@@ -29,6 +29,10 @@ export interface AppContextValue {
   dismissToast: (id: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   updateAppearance: (patch: Partial<AppearanceSettings>) => void;
+  /** Actualiza el volumen recordado en la interfaz sin reescribir config.json (lo hace el reproductor). */
+  syncVolume: (volume: number) => void;
+  /** Guarda el volumen predeterminado desde Configuración (sin tocar el reproductor). */
+  setDefaultVolume: (volume: number) => Promise<void>;
   navigate: (route: Route) => void;
   replaceRoute: (route: Route) => void;
   goBack: () => void;

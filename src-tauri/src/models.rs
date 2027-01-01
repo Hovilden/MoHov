@@ -512,6 +512,9 @@ pub struct PlayerState {
     pub file_path: String,
     pub requested_enhancement: String,
     pub resolved_enhancement: String,
+    /// API gráfica en uso (`vulkan` o `d3d11`).
+    #[serde(default)]
+    pub gpu_api: String,
     pub is_anime: bool,
     pub audio_tracks: Vec<TrackInfo>,
     pub subtitle_tracks: Vec<TrackInfo>,
@@ -524,6 +527,8 @@ pub struct PlayerDiagnostics {
     pub active: bool,
     pub resolved_enhancement: String,
     pub requested_enhancement: String,
+    #[serde(default)]
+    pub gpu_api: String,
     pub applied_shaders: Vec<String>,
     pub vo: String,
     pub hwdec: String,

@@ -299,6 +299,8 @@ export interface PlayerState {
   filePath: string;
   requestedEnhancement: string;
   resolvedEnhancement: string;
+  /** API gráfica en uso (`vulkan` o `d3d11`). */
+  gpuApi?: string;
   isAnime: boolean;
   audioTracks: TrackInfo[];
   subtitleTracks: TrackInfo[];
@@ -309,6 +311,7 @@ export interface PlayerDiagnostics {
   active: boolean;
   resolvedEnhancement: string;
   requestedEnhancement: string;
+  gpuApi?: string;
   appliedShaders: string[];
   vo: string;
   hwdec: string;

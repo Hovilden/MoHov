@@ -228,7 +228,7 @@ function Scrubber({
 const HIDE_DELAY = 3000;
 
 export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewProps) {
-  const { bootstrap, settings, library, notify, mergeProgress, updateSettings } = useApp();
+  const { bootstrap, settings, library, notify, mergeProgress, updateSettings, syncVolume } = useApp();
   const { item } = playback;
   const catalog = bootstrap.enhancements;
   const isSeries = item.kind === "series";
@@ -271,6 +271,9 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
   const hideTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
   const blockHideRef = useRef(true);
+  const volumeTimerRef = useRef<number | null>(null);
+  const pendingVolumeRef = useRef<number | null>(null);
+  const enhancementBusyRef = useRef(false);
 
   useEffect(() => {
     stateRef.current = state;
@@ -376,11 +379,13 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
       );
       try {
         const st = await api.playerOpen(req);
-        if (!mountedRef.current) return;
+        // Si mientras tanto se abrió otro episodio (siguiente/anterior rápido), la
+        // respuesta de la apertura anterior no debe pisar el estado de la nueva.
+        if (!mountedRef.current || token !== sessionTokenRef.current) return;
         setState(st);
         stateRef.current = st;
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || token !== sessionTokenRef.current) return;
         setError(String(err));
         setState(null);
         stateRef.current = null;
@@ -398,6 +403,16 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
     return () => {
       mountedRef.current = false;
       onFullscreenChange(false);
+      // Volcar un cambio de volumen pendiente antes de cerrar la sesión.
+      if (volumeTimerRef.current) {
+        window.clearTimeout(volumeTimerRef.current);
+        volumeTimerRef.current = null;
+      }
+      const pendingVolume = pendingVolumeRef.current;
+      pendingVolumeRef.current = null;
+      if (pendingVolume !== null) {
+        void api.playerSetVolume(pendingVolume).catch(() => undefined);
+      }
       // Detener la reproducción y guardar progreso al salir del reproductor.
       api.playerStop().catch(() => undefined);
       getCurrentWindow()
@@ -534,16 +549,24 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
   useEffect(() => {
     if (!state?.active || ended) return;
     let cancelled = false;
+    let timer: number | undefined;
+    const schedule = (delay: number) => {
+      if (cancelled) return;
+      timer = window.setTimeout(() => void tick(), delay);
+    };
     const tick = async () => {
       try {
         const st = await api.playerGetState();
         if (cancelled || endedHandledRef.current) return;
-        if (!st.active) return;
+        if (!st.active) {
+          schedule(600);
+          return;
+        }
         if (st.error) {
           stateRef.current = null;
           setState(null);
           setError(st.error);
-          void api.playerStop();
+          void api.playerStop().catch(() => undefined);
           return;
         }
         if (st.ended) {
@@ -557,12 +580,14 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
       } catch {
         /* ignorar errores transitorios de sondeo */
       }
+      schedule(stateRef.current?.paused ? 900 : 250);
     };
-    // Con el video en pausa no hace falta sondear 4 veces por segundo.
-    const id = window.setInterval(tick, state?.paused ? 900 : 250);
+    // Sondeo secuencial (nunca se solapan dos peticiones); con el video en pausa
+    // baja a ~1 vez por segundo.
+    schedule(state?.paused ? 900 : 250);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
+      if (timer) window.clearTimeout(timer);
     };
   }, [state?.active, state?.paused, ended, handleEnded, reconcilePosition]);
 
@@ -664,19 +689,44 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
     [item.kind, handleEnded, seekTo],
   );
 
-  const changeVolume = useCallback((value: number) => {
-    setState((prev) => (prev ? { ...prev, volume: value, muted: value <= 0 ? prev.muted : false } : prev));
-    const st = stateRef.current;
-    if (st?.muted && value > 0) void api.playerSetMuted(false).catch(() => undefined);
+  const flushVolume = useCallback(() => {
+    if (volumeTimerRef.current) {
+      window.clearTimeout(volumeTimerRef.current);
+      volumeTimerRef.current = null;
+    }
+    const value = pendingVolumeRef.current;
+    pendingVolumeRef.current = null;
+    if (value === null) return;
     api
       .playerSetVolume(value)
       .then((next) => {
+        // Solo sincroniza los campos de volumen: no pisar pausa/posición más recientes.
         if (stateRef.current?.active) {
           stateRef.current = { ...stateRef.current, volume: next.volume, muted: next.muted };
         }
+        // Mantener el volumen de la interfaz al día para que otros ajustes no lo pisen.
+        syncVolume(next.volume);
       })
       .catch(() => undefined);
-  }, []);
+  }, [syncVolume]);
+
+  const changeVolume = useCallback(
+    (value: number) => {
+      const clamped = Math.max(0, Math.min(100, value));
+      setState((prev) => (prev ? { ...prev, volume: clamped, muted: clamped <= 0 ? prev.muted : false } : prev));
+      const st = stateRef.current;
+      if (st) {
+        stateRef.current = { ...st, volume: clamped, muted: clamped <= 0 ? st.muted : false };
+        if (st.muted && clamped > 0) void api.playerSetMuted(false).catch(() => undefined);
+      }
+      // Arrastrar el deslizador dispara decenas de eventos: se agrupan en una sola
+      // orden al hilo del reproductor (y una sola escritura de config.json).
+      pendingVolumeRef.current = clamped;
+      if (volumeTimerRef.current) window.clearTimeout(volumeTimerRef.current);
+      volumeTimerRef.current = window.setTimeout(flushVolume, 110);
+    },
+    [flushVolume],
+  );
 
   const volumeBy = useCallback(
     (delta: number) => {
@@ -716,7 +766,13 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
 
   const setEnhancement = useCallback(
     async (preset: string) => {
-      if (enhancementBusy) return;
+      if (enhancementBusyRef.current) return;
+      const current = stateRef.current;
+      if (preset !== "auto" && current?.requestedEnhancement === preset) {
+        setPopover(null);
+        return;
+      }
+      enhancementBusyRef.current = true;
       setEnhancementBusy(true);
       try {
         const next = await api.playerSetEnhancement(preset);
@@ -733,14 +789,21 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
           void updateSettings({ seriesEnhancements: seriesMap }).catch(() => undefined);
         }
         setPopover(null);
-        notify(`Mejora gráfica: ${enhancementName(catalog, next.resolvedEnhancement)}`, "success");
+        const slowCompile = next.resolvedEnhancement === "cine_sharp" && (next.gpuApi || "") !== "vulkan";
+        notify(
+          `Mejora gráfica: ${enhancementName(catalog, next.resolvedEnhancement)}${
+            slowCompile ? " · compilando shaders (puede tardar unos segundos la primera vez)" : ""
+          }`,
+          "success",
+        );
       } catch (err) {
         notify(String(err), "error");
       } finally {
+        enhancementBusyRef.current = false;
         setEnhancementBusy(false);
       }
     },
-    [enhancementBusy, catalog, notify, updateSettings, isSeries, item.id, settings.seriesEnhancements],
+    [catalog, notify, updateSettings, isSeries, item.id, settings.seriesEnhancements],
   );
 
   const toggleEnhancementQuick = useCallback(() => {
@@ -769,8 +832,13 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
 
   const handleBack = useCallback(async () => {
     setPopover(null);
+    // No bloquear la salida más de 600 ms si libmpv está ocupado (p. ej. compilando
+    // shaders en D3D11): la orden de parada queda encolada y se completa sola.
     try {
-      await api.playerStop();
+      await Promise.race([
+        api.playerStop().catch(() => undefined),
+        new Promise((resolve) => window.setTimeout(resolve, 600)),
+      ]);
     } catch {
       /* sin sesión */
     }
@@ -1389,6 +1457,10 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
             <div>
               <span>Salida de video (vo)</span>
               <strong>{diag.vo || "—"}</strong>
+            </div>
+            <div>
+              <span>API gráfica</span>
+              <strong>{diag.gpuApi ? (diag.gpuApi === "vulkan" ? "Vulkan" : "Direct3D 11") : "—"}</strong>
             </div>
             <div>
               <span>Decodificación</span>

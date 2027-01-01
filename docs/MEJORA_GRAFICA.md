@@ -26,11 +26,12 @@ Aumentar resolución, nitidez y claridad de contenido antiguo o de baja calidad 
 
 ## Implementación en MoHov
 
-- `vo=gpu-next` con decodificación `d3d11va` (D3D11VA/NVDEC según GPU) y caché de shaders en `%APPDATA%\MoHov\cache\shader-cache`.
+- `vo=gpu-next` con decodificación por hardware (`d3d11va` en D3D11, `nvdec` en Vulkan con NVIDIA) y caché de shaders en `%APPDATA%\MoHov\cache\shader-cache`.
+- **Vulkan automático en NVIDIA**: si hay GPU NVIDIA y `vulkan-1.dll`, se usa `gpu-api=vulkan` (con reintento a D3D11 si la inicialización falla). En D3D11 `gpu-next` traduce GLSL → SPIR-V → HLSL y compila con el compilador de Direct3D; con ArtCNN C4F16 DS (7 pasadas) eso supone ~25–28 s la primera vez. En Vulkan se salta HLSL/DXBC y la misma cadena compila en ~0,4–0,6 s. En equipos sin NVIDIA/Vulkan se mantiene D3D11.
 - Shaders incrustados en el ejecutable y escritos en `%APPDATA%\MoHov\shaders`:
   - Anime4K v4: `Clamp_Highlights`, `Restore_CNN_M/VL`, `Upscale_CNN_x2_S/M/VL`, `Upscale_Denoise_CNN_x2_M`, `AutoDownscalePre_x2/x4`.
   - ArtCNN `C4F16_DS` + `KrigBilateral`.
-- La cadena se aplica con `change-list glsl-shaders` antes de cargar el archivo y puede cambiarse en caliente sin reiniciar el video.
+- La cadena se aplica con **una sola escritura** de la propiedad `glsl-shaders` (antes `change-list clr` + `append` por shader) antes de cargar el archivo y puede cambiarse en caliente sin reiniciar el video, desde el hilo trabajador del reproductor (`mohov-player`) para no bloquear nunca la interfaz. Si el preset resuelto no cambia, no se recompila nada.
 
 ### Cadenas por preset
 
@@ -59,13 +60,16 @@ Aumentar resolución, nitidez y claridad de contenido antiguo o de baja calidad 
 
 ### Rendimiento medido (equipo de prueba)
 
-| Equipo | Fuente | Preset | vo / hwdec | FPS | Caídas sostenidas |
+| Equipo | Fuente | Preset | vo / hwdec / API | FPS | Caídas sostenidas |
 | --- | --- | --- | --- | --- | --- |
-| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Anime4K Equilibrado | gpu-next / d3d11va | 24.0 | 0 |
-| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Anime4K Máxima | gpu-next / d3d11va | 24.0 | 0 (solo algunas durante la compilación inicial de shaders) |
-| NVIDIA GTX 1650 SUPER | Backrooms 1920×1040 H.264 23.976 fps | Original | gpu-next / d3d11va | 23.98 | 0 |
+| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Anime4K Equilibrado | gpu-next / d3d11va / D3D11 | 24.0 | 0 |
+| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Anime4K Máxima | gpu-next / d3d11va / D3D11 | 24.0 | 0 (solo algunas durante la compilación inicial de shaders) |
+| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Cine · Nitidez | gpu-next / nvdec / **Vulkan** | 24.0 | 0 (6 al cambiar de preset) |
+| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Cine · Nitidez (caché fría) | gpu-next / nvdec / **Vulkan** | 24.0 | 0; compilación ~0,4–0,6 s |
+| NVIDIA GTX 1650 SUPER | Yu-Gi-Oh! 640×360 H.264 24 fps | Cine · Nitidez (caché fría) | gpu-next / d3d11va / D3D11 | 24.0 tras compilar | ~25–28 s de compilación DXBC; interfaz siempre responde |
+| NVIDIA GTX 1650 SUPER | Backrooms 1920×1040 H.264 23.976 fps | Original | gpu-next / d3d11va / D3D11 | 23.98 | 0 |
 
-La primera compilación de una cadena GLSL puede tardar 1–3 s y provocar algunas caídas puntuales; después queda en la caché de shaders de la GPU. El modal **Diagnóstico del motor de video** (icono de actividad en el reproductor) muestra en vivo `vo`, `hwdec`, fps, cuadros descartados, resolución, códecs y shaders activos.
+La primera compilación de una cadena GLSL en D3D11 puede tardar 1–3 s (Anime4K) o ~25–28 s (Cine · Nitidez, ArtCNN C4F16 DS) y provocar caídas puntuales; después queda en la caché de shaders de la GPU. Con Vulkan en NVIDIA, Cine compila en menos de un segundo incluso en frío. Desde 1.1.8 libmpv se ejecuta en un hilo dedicado con estado cacheado: aunque la compilación tarde (D3D11), la ventana no se congela. El modal **Diagnóstico del motor de video** (icono de actividad en el reproductor) muestra en vivo `vo`, API gráfica, `hwdec`, fps, cuadros descartados, resolución, códecs y shaders activos.
 
 ## Cómo comparar
 

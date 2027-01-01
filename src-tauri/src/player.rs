@@ -4,10 +4,15 @@ use crate::models::{
 };
 use crate::util::write_atomic;
 use libmpv2::Mpv;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::AppHandle;
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, GetStockObject, BLACK_BRUSH};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -195,17 +200,86 @@ pub fn shader_chain(resolved: &str) -> Vec<&'static str> {
 }
 
 fn apply_shader_chain(mpv: &Mpv, resolved: &str, paths: &Paths) -> Result<(), String> {
-    mpv.command("change-list", &["glsl-shaders", "clr", ""])
-        .map_err(|e| format!("No se pudieron limpiar los shaders: {e:?}"))?;
+    // Validar todos los archivos antes de tocar la propiedad: si faltara alguno,
+    // la cadena anterior queda intacta en lugar de dejar el reproductor sin shaders.
+    let mut chain = Vec::new();
     for file in shader_chain(resolved) {
         let full = shader_path(paths, file);
         if !Path::new(&full).is_file() {
-            return Err(format!("Falta el shader {}", file));
+            return Err(format!("Falta el shader {file}"));
         }
-        mpv.command("change-list", &["glsl-shaders", "append", &full])
-            .map_err(|e| format!("No se pudo cargar el shader {file}: {e:?}"))?;
+        chain.push(full);
     }
+    // Una sola escritura atómica de la lista completa: evita recompilar la cadena a
+    // medias entre `clr` y cada `append` (con Cine · Nitidez eso costaba decenas de
+    // segundos y congelaba la interfaz cuando se hacía desde el hilo principal).
+    let value = chain.join(";");
+    mpv.set_property("glsl-shaders", value.as_str())
+        .map_err(|e| format!("No se pudieron aplicar los shaders: {e:?}"))?;
     Ok(())
+}
+
+// ───────────────────────── Selección de API gráfica ─────────────────────────
+
+/// Detecta si hay una GPU NVIDIA y el runtime de Vulkan disponible. En ese caso
+/// `gpu-next` usa Vulkan (compilación de shaders por SPIR-V, mucho más rápida que
+/// D3D11/HLSL, donde ArtCNN puede tardar decenas de segundos la primera vez).
+#[cfg(windows)]
+fn nvidia_vulkan_available() -> bool {
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    if !Path::new(&system_root).join("System32").join("vulkan-1.dll").is_file() {
+        return false;
+    }
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let Ok(class) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}") else {
+        return false;
+    };
+    for name in class.enum_keys().flatten() {
+        if !name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(adapter) = class.open_subkey(&name) else { continue };
+        for field in ["ProviderName", "DriverDesc"] {
+            if let Ok(value) = adapter.get_value::<String, _>(field) {
+                if value.to_ascii_lowercase().contains("nvidia") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn nvidia_vulkan_available() -> bool {
+    false
+}
+
+fn env_gpu_api() -> Option<String> {
+    std::env::var("MOHOV_GPU_API")
+        .ok()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+}
+
+/// API gráfica a solicitar a libmpv. `MOHOV_GPU_API=vulkan|d3d11` permite forzarla
+/// (pruebas); el valor `auto` o ausente elige Vulkan en equipos NVIDIA con Vulkan
+/// y deja el valor por defecto de mpv (D3D11) en el resto.
+fn preferred_gpu_api() -> Option<String> {
+    match env_gpu_api().as_deref() {
+        Some("vulkan") => Some("vulkan".to_string()),
+        Some("d3d11") => Some("d3d11".to_string()),
+        Some("auto") | None => {
+            static NVIDIA_VULKAN: OnceLock<bool> = OnceLock::new();
+            if *NVIDIA_VULKAN.get_or_init(nvidia_vulkan_available) {
+                Some("vulkan".to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 // ───────────────────────── Ventana hija nativa ─────────────────────────
@@ -300,6 +374,30 @@ fn host_destroy(host: isize) {
     }
 }
 
+/// Ejecuta una operación Win32 en el hilo principal (dueño de la ventana de video) y
+/// espera su resultado. Las ventanas Win32 deben crearse y destruirse en un hilo que
+/// bombee mensajes; el hilo del reproductor no lo hace, así que crear la superficie
+/// allí provocaba bloqueos en llamadas cruzadas como ShowWindow o SetWindowPos.
+fn run_on_main_sync<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|e| format!("No se pudo preparar la superficie de video: {e}"))?;
+    rx.recv_timeout(Duration::from_secs(4))
+        .map_err(|_| "El hilo principal no respondió al preparar la superficie de video".to_string())
+}
+
+fn create_host_window_on_main(app: &AppHandle, parent: isize) -> Result<isize, String> {
+    run_on_main_sync(app, move || create_host_window(parent))?
+}
+
+fn destroy_host_window_on_main(app: &AppHandle, host: isize) {
+    if host != 0 {
+        let _ = run_on_main_sync(app, move || host_destroy(host));
+    }
+}
+
 // ───────────────────────── Sesión de reproducción ─────────────────────────
 
 /// Cierra libmpv esperando de verdad a que su hilo de reproducción termine.
@@ -319,22 +417,121 @@ struct PlayerSession {
     request: PlaybackRequest,
     requested_enhancement: String,
     resolved_enhancement: String,
+    gpu_api: String,
     opened_at: Instant,
 }
 
 #[derive(Default)]
-pub struct PlayerManager {
+struct PlayerManager {
     session: Option<PlayerSession>,
     host_hwnd: Option<isize>,
     parent_hwnd: Option<isize>,
     last_error: Option<String>,
-    surface_suppressed: bool,
 }
 
 pub struct ProgressSnapshot {
     pub request: PlaybackRequest,
     pub position: f64,
     pub duration: f64,
+}
+
+/// Estado de la superficie de video nativa, compartido entre el hilo trabajador
+/// del reproductor y el hilo principal (eventos de ventana, bandeja, diagnóstico).
+/// Solo usa atómicos: los eventos de ventana nunca esperan a libmpv ni a sus locks.
+pub struct SurfaceState {
+    host: AtomicIsize,
+    parent: AtomicIsize,
+    has_session: AtomicBool,
+    suppressed: AtomicBool,
+}
+
+impl SurfaceState {
+    pub fn new() -> Self {
+        Self {
+            host: AtomicIsize::new(0),
+            parent: AtomicIsize::new(0),
+            has_session: AtomicBool::new(false),
+            suppressed: AtomicBool::new(false),
+        }
+    }
+
+    fn set_host(&self, host: isize, parent: isize) {
+        self.host.store(host, Ordering::SeqCst);
+        self.parent.store(parent, Ordering::SeqCst);
+    }
+
+    fn clear_host(&self) {
+        self.host.store(0, Ordering::SeqCst);
+        self.parent.store(0, Ordering::SeqCst);
+    }
+
+    fn set_session(&self, active: bool) {
+        self.has_session.store(active, Ordering::SeqCst);
+    }
+
+    /// Coloca la superficie de video justo detrás de la ventana principal cubriendo
+    /// su área cliente. Seguro desde cualquier hilo y sin locks.
+    pub fn sync(&self) {
+        let host = self.host.load(Ordering::SeqCst);
+        let parent = self.parent.load(Ordering::SeqCst);
+        if host == 0 || parent == 0 || !self.has_session.load(Ordering::SeqCst) || self.suppressed.load(Ordering::SeqCst) {
+            return;
+        }
+        unsafe {
+            let main = parent as HWND;
+            if IsIconic(main) != 0 || IsWindowVisible(main) == 0 {
+                ShowWindow(host as HWND, SW_HIDE);
+                return;
+            }
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClientRect(main, &mut rc) == 0 {
+                return;
+            }
+            let width = (rc.right - rc.left).max(1);
+            let height = (rc.bottom - rc.top).max(1);
+            let mut origin = POINT { x: 0, y: 0 };
+            if ClientToScreen(main, &mut origin) == 0 {
+                return;
+            }
+            // hWndInsertAfter = ventana principal → la superficie queda inmediatamente detrás.
+            SetWindowPos(
+                host as HWND,
+                main,
+                origin.x,
+                origin.y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    pub fn hide(&self) {
+        let host = self.host.load(Ordering::SeqCst);
+        if host != 0 {
+            host_hide(host);
+        }
+    }
+
+    /// Oculta o vuelve a mostrar la superficie nativa sin detener la reproducción.
+    pub fn set_visible(&self, visible: bool) {
+        self.suppressed.store(!visible, Ordering::SeqCst);
+        let host = self.host.load(Ordering::SeqCst);
+        if host != 0 && self.has_session.load(Ordering::SeqCst) {
+            unsafe {
+                ShowWindow(host as HWND, if visible { SW_SHOW } else { SW_HIDE });
+            }
+            if visible {
+                self.sync();
+            }
+        }
+    }
+}
+
+impl Default for SurfaceState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn get_f64(mpv: &Mpv, prop: &str) -> Option<f64> {
@@ -501,82 +698,14 @@ impl PlayerManager {
         Self::default()
     }
 
-    /// ID del título que se está reproduciendo ahora mismo (si hay sesión).
-    pub fn current_media_id(&self) -> Option<&str> {
-        self.session.as_ref().map(|s| s.request.media_id.as_str())
-    }
-
-    /// Coloca la superficie de video justo detrás de la ventana principal, cubriendo
-    /// su área cliente. Debe llamarse al abrir, mover, redimensionar o restaurar.
-    pub fn sync_video_surface(&mut self) {
-        let (Some(host), Some(parent)) = (self.host_hwnd, self.parent_hwnd) else {
-            return;
-        };
-        if self.session.is_none() || self.surface_suppressed {
-            return;
-        }
-        unsafe {
-            let main = parent as HWND;
-            if IsIconic(main) != 0 || IsWindowVisible(main) == 0 {
-                ShowWindow(host as HWND, SW_HIDE);
-                return;
-            }
-            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetClientRect(main, &mut rc) == 0 {
-                return;
-            }
-            let width = (rc.right - rc.left).max(1);
-            let height = (rc.bottom - rc.top).max(1);
-            let mut origin = POINT { x: 0, y: 0 };
-            if ClientToScreen(main, &mut origin) == 0 {
-                return;
-            }
-            // hWndInsertAfter = ventana principal → la superficie queda inmediatamente detrás.
-            SetWindowPos(
-                host as HWND,
-                main,
-                origin.x,
-                origin.y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
-    }
-
-    pub fn hide_video_surface(&mut self) {
-        if let Some(host) = self.host_hwnd {
-            host_hide(host);
-        }
-    }
-
-    /// Oculta o vuelve a mostrar la superficie nativa sin detener la reproducción.
-    pub fn set_surface_visible(&mut self, visible: bool) {
-        self.surface_suppressed = !visible;
-        if let Some(host) = self.host_hwnd {
-            if self.session.is_some() {
-                unsafe {
-                    ShowWindow(host as HWND, if visible { SW_SHOW } else { SW_HIDE });
-                }
-                if visible {
-                    self.sync_video_surface();
-                }
-            }
-        }
-    }
-
-    /// Compatibilidad: la superficie siempre cubre el cliente de la ventana principal.
-    pub fn set_region(&mut self, _x: f64, _y: f64, _w: f64, _h: f64, _scale: f64) -> Result<(), String> {
-        self.sync_video_surface();
-        Ok(())
-    }
-
     pub fn open(
         &mut self,
         parent_hwnd: isize,
         paths: &Paths,
         settings: &AppSettings,
         request: PlaybackRequest,
+        surface: &SurfaceState,
+        app: &AppHandle,
     ) -> Result<PlayerState, String> {
         let file_path = Path::new(&request.file_path);
         if !file_path.is_file() {
@@ -584,27 +713,31 @@ impl PlayerManager {
         }
         // Si quedaba una sesión anterior, cerrarla del todo antes de crear otra.
         if self.session.is_some() {
-            let _ = self.stop_and_collect();
+            let _ = self.stop_and_collect(surface);
         }
         materialize_shaders(paths)?;
 
-        // Reutilizar o crear la ventana de video de nivel superior.
+        // Reutilizar o crear la ventana de video de nivel superior. Se crea y destruye
+        // siempre en el hilo principal (ver run_on_main_sync).
         if self.host_hwnd.is_none() || self.parent_hwnd != Some(parent_hwnd) {
             if let Some(old) = self.host_hwnd.take() {
-                host_destroy(old);
+                surface.clear_host();
+                destroy_host_window_on_main(app, old);
             }
-            let host = create_host_window(parent_hwnd)?;
+            let host = create_host_window_on_main(app, parent_hwnd)?;
             self.host_hwnd = Some(host);
             self.parent_hwnd = Some(parent_hwnd);
         }
         let host = self.host_hwnd.unwrap();
+        surface.set_host(host, parent_hwnd);
+        surface.set_session(false);
+        // Una sesión nueva siempre vuelve a mostrar la superficie (aunque la anterior
+        // se ocultara para el diagnóstico o al salir a la bandeja).
+        surface.set_visible(true);
         unsafe {
             // Mostrar la superficie un instante detrás de la ventana principal para que
             // libmpv pueda crear su ventana de salida; luego se ajusta al área cliente.
             ShowWindow(host as HWND, SW_SHOWNOACTIVATE);
-            if self.surface_suppressed {
-                self.surface_suppressed = false;
-            }
             SetWindowPos(
                 host as HWND,
                 parent_hwnd as HWND,
@@ -630,58 +763,105 @@ impl PlayerManager {
         let slang = if settings.subtitle_language.trim().is_empty() { "spa,es,lat,eng".to_string() } else { settings.subtitle_language.clone() };
         let sid = if settings.subtitles_enabled { "auto" } else { "no" };
 
-        let init_result = Mpv::with_initializer(|init| {
-            // Opciones esenciales: si fallan, la reproducción no sería fiable.
-            init.set_option("wid", host.to_string())?;
-            init.set_option("vo", "gpu-next")?;
-            init.set_option("hwdec", hwdec)?;
-            init.set_option("config", "no")?;
-            init.set_option("load-scripts", "no")?;
-            init.set_option("terminal", "no")?;
-            init.set_option("input-default-bindings", "no")?;
-            init.set_option("input-vo-keyboard", "no")?;
-            init.set_option("osc", "no")?;
-            init.set_option("keep-open", "yes")?;
-            init.set_option("idle", "yes")?;
-            init.set_option("force-window", "yes")?;
-            // Opciones verificadas contra libmpv 2.6 / mpv 0.42 (ver scripts/opts de prueba).
-            init.set_option("volume", format!("{:.1}", settings.volume.clamp(0.0, 100.0)).as_str())?;
-            init.set_option("mute", "no")?;
-            init.set_option("audio-client-name", "MoHov")?;
-            init.set_option("sub-auto", "fuzzy")?;
-            init.set_option("slang", slang.as_str())?;
-            init.set_option("alang", alang.as_str())?;
-            init.set_option("sid", sid)?;
-            init.set_option("aid", "auto")?;
-            init.set_option("gpu-shader-cache-dir", shader_cache.as_str())?;
-            init.set_option("gpu-shader-cache", "yes")?;
-            // Reproducción local: una caché acotada reduce el consumo de RAM de libmpv.
-            init.set_option("demuxer-max-bytes", "64MiB")?;
-            init.set_option("demuxer-max-back-bytes", "16MiB")?;
-            init.set_option("cache", "yes")?;
-            let _ = init.set_option("save-position-on-quit", "no");
-            let _ = init.set_option("resume-playback", "no");
-            let _ = init.set_option("ytdl", "no");
-            let _ = init.set_option("input-cursor", "no");
-            let _ = init.set_option("input-builtin-bindings", "no");
-            let _ = init.set_option("cursor-autohide", "no");
-            if let Some(log) = &mpv_log {
-                let log_clean = log.replace('\\', "/");
-                let _ = init.set_option("log-file", log_clean.as_str());
-                let _ = init.set_option("msg-level", "all=v");
-            }
-            Ok(())
-        });
-
-        let mpv = match init_result {
-            Ok(m) => m,
-            Err(e) => {
-                unsafe {
-                    EnableWindow(host as HWND, 0);
-                    ShowWindow(host as HWND, SW_HIDE);
+        let try_init = |gpu_api: Option<&str>| -> Result<Mpv, String> {
+            Mpv::with_initializer(|init| {
+                // Opciones esenciales: si fallan, la reproducción no sería fiable.
+                init.set_option("wid", host.to_string())?;
+                init.set_option("vo", "gpu-next")?;
+                if let Some(api) = gpu_api {
+                    init.set_option("gpu-api", api)?;
                 }
-                return Err(format!("No se pudo iniciar el motor de video libmpv: {e:?}"));
-            }
+                init.set_option("hwdec", hwdec)?;
+                init.set_option("config", "no")?;
+                init.set_option("load-scripts", "no")?;
+                init.set_option("terminal", "no")?;
+                init.set_option("input-default-bindings", "no")?;
+                init.set_option("input-vo-keyboard", "no")?;
+                init.set_option("osc", "no")?;
+                init.set_option("keep-open", "yes")?;
+                init.set_option("idle", "yes")?;
+                init.set_option("force-window", "yes")?;
+                // Opciones verificadas contra libmpv 2.6 / mpv 0.42 (ver scripts/opts de prueba).
+                init.set_option("volume", format!("{:.1}", settings.volume.clamp(0.0, 100.0)).as_str())?;
+                init.set_option("mute", "no")?;
+                init.set_option("audio-client-name", "MoHov")?;
+                init.set_option("sub-auto", "fuzzy")?;
+                init.set_option("slang", slang.as_str())?;
+                init.set_option("alang", alang.as_str())?;
+                init.set_option("sid", sid)?;
+                init.set_option("aid", "auto")?;
+                init.set_option("gpu-shader-cache-dir", shader_cache.as_str())?;
+                init.set_option("gpu-shader-cache", "yes")?;
+                // Reproducción local: una caché acotada reduce el consumo de RAM de libmpv.
+                init.set_option("demuxer-max-bytes", "64MiB")?;
+                init.set_option("demuxer-max-back-bytes", "16MiB")?;
+                init.set_option("cache", "yes")?;
+                let _ = init.set_option("save-position-on-quit", "no");
+                let _ = init.set_option("resume-playback", "no");
+                let _ = init.set_option("ytdl", "no");
+                let _ = init.set_option("input-cursor", "no");
+                let _ = init.set_option("input-builtin-bindings", "no");
+                let _ = init.set_option("cursor-autohide", "no");
+                if let Some(log) = &mpv_log {
+                    let log_clean = log.replace('\\', "/");
+                    let _ = init.set_option("log-file", log_clean.as_str());
+                    let _ = init.set_option("msg-level", "all=v");
+                }
+                Ok(())
+            })
+            .map_err(|e| format!("{e:?}"))
+        };
+
+        // En equipos NVIDIA con Vulkan se usa Vulkan (compilación de shaders mucho más
+        // rápida, sin bloquear el video decenas de segundos con Cine · Nitidez). Si la
+        // inicialización con Vulkan falla y no se forzó por variable de entorno, se
+        // reintenta con la API por defecto (D3D11).
+        let forced_vulkan = env_gpu_api().as_deref() == Some("vulkan");
+        let wanted = preferred_gpu_api();
+        let (mpv, used_gpu_api) = match wanted.as_deref() {
+            Some("vulkan") => match try_init(Some("vulkan")) {
+                Ok(m) => (m, "vulkan".to_string()),
+                Err(err) if forced_vulkan => {
+                    unsafe {
+                        EnableWindow(host as HWND, 0);
+                        ShowWindow(host as HWND, SW_HIDE);
+                    }
+                    return Err(format!("No se pudo iniciar el motor de video libmpv con Vulkan: {err}"));
+                }
+                Err(err) => {
+                    eprintln!("[MoHov] Vulkan no disponible ({err}); se usa D3D11.");
+                    match try_init(None) {
+                        Ok(m) => (m, "d3d11".to_string()),
+                        Err(e) => {
+                            unsafe {
+                                EnableWindow(host as HWND, 0);
+                                ShowWindow(host as HWND, SW_HIDE);
+                            }
+                            return Err(format!("No se pudo iniciar el motor de video libmpv: {e}"));
+                        }
+                    }
+                }
+            },
+            Some("d3d11") => match try_init(Some("d3d11")) {
+                Ok(m) => (m, "d3d11".to_string()),
+                Err(e) => {
+                    unsafe {
+                        EnableWindow(host as HWND, 0);
+                        ShowWindow(host as HWND, SW_HIDE);
+                    }
+                    return Err(format!("No se pudo iniciar el motor de video libmpv: {e}"));
+                }
+            },
+            _ => match try_init(None) {
+                Ok(m) => (m, "d3d11".to_string()),
+                Err(e) => {
+                    unsafe {
+                        EnableWindow(host as HWND, 0);
+                        ShowWindow(host as HWND, SW_HIDE);
+                    }
+                    return Err(format!("No se pudo iniciar el motor de video libmpv: {e}"));
+                }
+            },
         };
 
         if let Err(e) = apply_shader_chain(&mpv, &resolved, paths) {
@@ -722,16 +902,18 @@ impl PlayerManager {
         }
 
         self.last_error = None;
-        self.surface_suppressed = false;
         self.session = Some(PlayerSession {
             mpv,
             request,
             requested_enhancement: requested,
             resolved_enhancement: resolved,
+            gpu_api: used_gpu_api,
             opened_at: Instant::now(),
         });
-        self.sync_video_surface();
-        Ok(self.state())    }
+        surface.set_session(true);
+        surface.sync();
+        Ok(self.state())
+    }
 
     pub fn state(&self) -> PlayerState {
         let Some(sess) = &self.session else {
@@ -769,6 +951,7 @@ impl PlayerManager {
             file_path: sess.request.file_path.clone(),
             requested_enhancement: sess.requested_enhancement.clone(),
             resolved_enhancement: sess.resolved_enhancement.clone(),
+            gpu_api: sess.gpu_api.clone(),
             is_anime: sess.request.is_anime,
             audio_tracks,
             subtitle_tracks,
@@ -843,15 +1026,24 @@ impl PlayerManager {
         Ok(self.state())
     }
 
-    pub fn set_enhancement(&mut self, preset: &str, paths: &Paths) -> Result<PlayerState, String> {
+    /// Aplica un preset de mejora. Si el resultado resuelto no cambia (mismo preset o
+    /// `auto` que resuelve al mismo que ya estaba), no toca la cadena GLSL ni provoca
+    /// recompilaciones innecesarias. Devuelve solo los nombres para que el hilo
+    /// trabajador construya el estado sin consultar mpv.
+    pub fn set_enhancement(&mut self, preset: &str, paths: &Paths) -> Result<EnhancementApplied, String> {
         let Some(sess) = &mut self.session else {
             return Err("No hay reproducción activa".into());
         };
         let resolved = resolve_preset(preset, sess.request.is_anime);
-        apply_shader_chain(&sess.mpv, &resolved, paths)?;
-        sess.resolved_enhancement = resolved;
+        if resolved != sess.resolved_enhancement {
+            apply_shader_chain(&sess.mpv, &resolved, paths)?;
+            sess.resolved_enhancement = resolved.clone();
+        }
         sess.requested_enhancement = preset.to_string();
-        Ok(self.state())
+        Ok(EnhancementApplied {
+            requested: sess.requested_enhancement.clone(),
+            resolved: sess.resolved_enhancement.clone(),
+        })
     }
 
     pub fn diagnostics(&self) -> PlayerDiagnostics {
@@ -869,6 +1061,7 @@ impl PlayerManager {
             active: true,
             resolved_enhancement: sess.resolved_enhancement.clone(),
             requested_enhancement: sess.requested_enhancement.clone(),
+            gpu_api: sess.gpu_api.clone(),
             applied_shaders: shaders,
             vo: get_string(mpv, "current-vo").unwrap_or_default(),
             hwdec: get_string(mpv, "hwdec-current").unwrap_or_default(),
@@ -885,29 +1078,37 @@ impl PlayerManager {
     }
 
     /// Detiene la reproducción y devuelve los datos para guardar el progreso.
-    pub fn stop_and_collect(&mut self) -> Option<ProgressSnapshot> {
+    pub fn stop_and_collect(&mut self, surface: &SurfaceState) -> Option<ProgressSnapshot> {
+        self.stop_and_collect_inner(surface, true)
+    }
+
+    fn stop_and_collect_inner(&mut self, surface: &SurfaceState, hide_host: bool) -> Option<ProgressSnapshot> {
         let sess = self.session.take()?;
         let request = sess.request.clone();
         let position = get_f64(&sess.mpv, "time-pos").unwrap_or(0.0);
         let duration = get_f64(&sess.mpv, "duration").unwrap_or(0.0);
+        surface.set_session(false);
+        if hide_host {
+            if let Some(host) = self.host_hwnd {
+                host_hide(host);
+            }
+        }
         // Cierre síncrono: mpv_terminate_destroy espera a que terminen los hilos de
         // reproducción; el Drop de libmpv2 usa mpv_destroy (asíncrono) y dejaba hilos
         // y memoria vivos tras cambiar de episodio.
         close_mpv(sess.mpv);
-        self.surface_suppressed = false;
-        if let Some(host) = self.host_hwnd {
-            host_hide(host);
-        }
         Some(ProgressSnapshot { request, position, duration })
     }
 
-    /// Cierra libmpv y destruye la ventana hija (al salir de la app).
-    pub fn shutdown(&mut self) {
-        let _ = self.stop_and_collect();
-        if let Some(host) = self.host_hwnd.take() {
-            host_destroy(host);
-        }
+    /// Cierra libmpv y suelta la superficie (al salir de la app). No destruye ni oculta
+    /// la ventana hija: evita llamadas cruzadas de Win32 mientras el hilo principal está
+    /// esperando el cierre y el proceso termina justo después.
+    pub fn shutdown(&mut self, surface: &SurfaceState) -> Option<ProgressSnapshot> {
+        let snap = self.stop_and_collect_inner(surface, false);
+        surface.clear_host();
+        self.host_hwnd = None;
         self.parent_hwnd = None;
+        snap
     }
 
     pub fn snapshot_progress(&self) -> Option<ProgressSnapshot> {
@@ -917,6 +1118,477 @@ impl PlayerManager {
             position: get_f64(&sess.mpv, "time-pos").unwrap_or(0.0),
             duration: get_f64(&sess.mpv, "duration").unwrap_or(0.0),
         })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EnhancementApplied {
+    requested: String,
+    resolved: String,
+}
+
+/// Resultado de abrir una sesión: la instantánea de la sesión anterior (si la había)
+/// y el resultado de abrir la nueva.
+pub struct OpenReply {
+    pub previous: Option<ProgressSnapshot>,
+    pub result: Result<PlayerState, String>,
+}
+
+enum PlayerJob {
+    Open {
+        app: AppHandle,
+        parent: isize,
+        settings: AppSettings,
+        paths: Paths,
+        request: PlaybackRequest,
+        reply: SyncSender<OpenReply>,
+    },
+    Stop { reply: SyncSender<Option<ProgressSnapshot>> },
+    Shutdown { reply: SyncSender<Option<ProgressSnapshot>> },
+    Pause { paused: Option<bool>, reply: SyncSender<Result<PlayerState, String>> },
+    Seek { seconds: f64, reply: SyncSender<Result<PlayerState, String>> },
+    SetVolume { volume: f64, reply: SyncSender<Result<PlayerState, String>> },
+    SetMuted { muted: bool, reply: SyncSender<Result<PlayerState, String>> },
+    SetTrack { kind: String, id: Option<i64>, reply: SyncSender<Result<PlayerState, String>> },
+    SetEnhancement { preset: String, paths: Paths, reply: SyncSender<Result<PlayerState, String>> },
+    Snapshot { reply: SyncSender<Option<ProgressSnapshot>> },
+}
+
+struct Envelope {
+    client: u64,
+    seq: u64,
+    urgent: bool,
+    job: PlayerJob,
+}
+
+fn store_state(shared: &Mutex<PlayerState>, state: PlayerState) {
+    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = state;
+}
+
+fn load_state(shared: &Mutex<PlayerState>) -> PlayerState {
+    shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn store_diag(shared: &Mutex<PlayerDiagnostics>, diag: PlayerDiagnostics) {
+    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = diag;
+}
+
+fn load_diag(shared: &Mutex<PlayerDiagnostics>) -> PlayerDiagnostics {
+    shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Servicio del reproductor: todas las operaciones con libmpv se ejecutan en un hilo
+/// dedicado (`mohov-player`) y en el orden en que el frontend las envía (cliente +
+/// secuencia). La interfaz nunca espera a libmpv en el hilo principal: lee el estado
+/// cacheado al instante y las órdenes lentas (abrir, cambiar shaders, cerrar) se
+/// completan en segundo plano sin congelar la ventana.
+pub struct PlayerService {
+    tx: Mutex<Sender<Envelope>>,
+    surface: Arc<SurfaceState>,
+    shared_state: Arc<Mutex<PlayerState>>,
+    shared_diag: Arc<Mutex<PlayerDiagnostics>>,
+}
+
+impl PlayerService {
+    pub fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<Envelope>();
+        let surface = Arc::new(SurfaceState::new());
+        let shared_state = Arc::new(Mutex::new(PlayerState::default()));
+        let shared_diag = Arc::new(Mutex::new(PlayerDiagnostics::default()));
+        let s_surface = surface.clone();
+        let s_state = shared_state.clone();
+        let s_diag = shared_diag.clone();
+        if let Err(err) = thread::Builder::new()
+            .name("mohov-player".into())
+            .spawn(move || worker_loop(rx, s_surface, s_state, s_diag))
+        {
+            eprintln!("[MoHov] No se pudo iniciar el hilo del reproductor: {err}");
+        }
+        Self {
+            tx: Mutex::new(tx),
+            surface,
+            shared_state,
+            shared_diag,
+        }
+    }
+
+    pub fn surface(&self) -> &Arc<SurfaceState> {
+        &self.surface
+    }
+
+    pub fn cached_state(&self) -> PlayerState {
+        load_state(&self.shared_state)
+    }
+
+    pub fn cached_diagnostics(&self) -> PlayerDiagnostics {
+        load_diag(&self.shared_diag)
+    }
+
+    /// ID del título en reproducción según el último estado conocido.
+    pub fn current_media_id(&self) -> Option<String> {
+        let state = self.cached_state();
+        if state.active && !state.media_id.is_empty() {
+            Some(state.media_id)
+        } else {
+            None
+        }
+    }
+
+    fn send(&self, client: u64, seq: u64, urgent: bool, job: PlayerJob) {
+        let guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.send(Envelope { client, seq, urgent, job }).is_err() {
+            eprintln!("[MoHov] El hilo del reproductor no está disponible");
+        }
+    }
+
+    pub fn open(
+        &self,
+        client: u64,
+        seq: u64,
+        app: AppHandle,
+        parent: isize,
+        settings: AppSettings,
+        paths: Paths,
+        request: PlaybackRequest,
+    ) -> Receiver<OpenReply> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::Open { app, parent, settings, paths, request, reply });
+        rx
+    }
+
+    pub fn stop(&self, client: u64, seq: u64) -> Receiver<Option<ProgressSnapshot>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::Stop { reply });
+        rx
+    }
+
+    pub fn pause(&self, client: u64, seq: u64, paused: Option<bool>) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::Pause { paused, reply });
+        rx
+    }
+
+    pub fn seek(&self, client: u64, seq: u64, seconds: f64) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::Seek { seconds, reply });
+        rx
+    }
+
+    pub fn set_volume(&self, client: u64, seq: u64, volume: f64) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::SetVolume { volume, reply });
+        rx
+    }
+
+    pub fn set_muted(&self, client: u64, seq: u64, muted: bool) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::SetMuted { muted, reply });
+        rx
+    }
+
+    pub fn set_track(&self, client: u64, seq: u64, kind: String, id: Option<i64>) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::SetTrack { kind, id, reply });
+        rx
+    }
+
+    pub fn set_enhancement(&self, client: u64, seq: u64, preset: String, paths: Paths) -> Receiver<Result<PlayerState, String>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::SetEnhancement { preset, paths, reply });
+        rx
+    }
+
+    pub fn snapshot(&self, client: u64, seq: u64) -> Receiver<Option<ProgressSnapshot>> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(client, seq, false, PlayerJob::Snapshot { reply });
+        rx
+    }
+
+    /// Detiene la reproducción de inmediato (bandeja, borrado, salida). Las órdenes
+    /// pendientes del frontend se descartan para que no puedan reabrir el reproductor.
+    pub fn stop_urgent_blocking(&self, timeout: Duration) -> Option<ProgressSnapshot> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(0, 0, true, PlayerJob::Stop { reply });
+        rx.recv_timeout(timeout).ok().flatten()
+    }
+
+    pub fn shutdown_blocking(&self, timeout: Duration) -> Option<ProgressSnapshot> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(0, 0, true, PlayerJob::Shutdown { reply });
+        rx.recv_timeout(timeout).ok().flatten()
+    }
+}
+
+impl Default for PlayerService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn refresh_cache(
+    mgr: &mut PlayerManager,
+    shared_state: &Mutex<PlayerState>,
+    shared_diag: &Mutex<PlayerDiagnostics>,
+    diag_tick: &mut u32,
+) {
+    if mgr.session.is_some() {
+        let st = mgr.state();
+        store_state(shared_state, st);
+        *diag_tick = diag_tick.wrapping_add(1);
+        if *diag_tick % 4 == 1 {
+            let d = mgr.diagnostics();
+            store_diag(shared_diag, d);
+        }
+    } else {
+        if load_state(shared_state).active {
+            store_state(shared_state, PlayerState::default());
+        }
+        if load_diag(shared_diag).active {
+            store_diag(shared_diag, PlayerDiagnostics::default());
+        }
+    }
+}
+
+fn process_job(
+    mgr: &mut PlayerManager,
+    job: PlayerJob,
+    surface: &SurfaceState,
+    shared_state: &Mutex<PlayerState>,
+    shared_diag: &Mutex<PlayerDiagnostics>,
+) -> bool {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
+        PlayerJob::Open { app, parent, settings, paths, request, reply } => {
+            let previous = mgr.stop_and_collect(surface);
+            if previous.is_some() {
+                store_state(shared_state, PlayerState::default());
+            }
+            let result = mgr.open(parent, &paths, &settings, request, surface, &app);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(OpenReply { previous, result });
+            false
+        }
+        PlayerJob::Stop { reply } => {
+            let snap = mgr.stop_and_collect(surface);
+            store_state(shared_state, PlayerState::default());
+            store_diag(shared_diag, PlayerDiagnostics::default());
+            let _ = reply.send(snap);
+            false
+        }
+        PlayerJob::Shutdown { reply } => {
+            let snap = mgr.shutdown(surface);
+            store_state(shared_state, PlayerState::default());
+            store_diag(shared_diag, PlayerDiagnostics::default());
+            let _ = reply.send(snap);
+            true
+        }
+        PlayerJob::Pause { paused, reply } => {
+            let result = mgr.pause(paused);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(result);
+            false
+        }
+        PlayerJob::Seek { seconds, reply } => {
+            let result = mgr.seek(seconds);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(result);
+            false
+        }
+        PlayerJob::SetVolume { volume, reply } => {
+            let result = mgr.set_volume(volume);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(result);
+            false
+        }
+        PlayerJob::SetMuted { muted, reply } => {
+            let result = mgr.set_muted(muted);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(result);
+            false
+        }
+        PlayerJob::SetTrack { kind, id, reply } => {
+            let result = mgr.set_track(&kind, id);
+            if let Ok(st) = &result {
+                store_state(shared_state, st.clone());
+            }
+            let _ = reply.send(result);
+            false
+        }
+        PlayerJob::SetEnhancement { preset, paths, reply } => {
+            match mgr.set_enhancement(&preset, &paths) {
+                Ok(applied) => {
+                    let mut st = load_state(shared_state);
+                    if !st.active {
+                        st = mgr.state();
+                    }
+                    st.requested_enhancement = applied.requested;
+                    st.resolved_enhancement = applied.resolved;
+                    store_state(shared_state, st.clone());
+                    let _ = reply.send(Ok(st));
+                }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                }
+            }
+            false
+        }
+        PlayerJob::Snapshot { reply } => {
+            let _ = reply.send(mgr.snapshot_progress());
+            false
+        }
+    }));
+    match outcome {
+        Ok(stop) => stop,
+        Err(_) => {
+            eprintln!("[MoHov] Error interno en el hilo del reproductor");
+            false
+        }
+    }
+}
+
+fn worker_loop(
+    rx: Receiver<Envelope>,
+    surface: Arc<SurfaceState>,
+    shared_state: Arc<Mutex<PlayerState>>,
+    shared_diag: Arc<Mutex<PlayerDiagnostics>>,
+) {
+    let mut mgr = PlayerManager::new();
+    let mut pending: BTreeMap<u64, (u64, PlayerJob)> = BTreeMap::new();
+    let mut client: Option<u64> = None;
+    let mut next_seq: Option<u64> = None;
+    let mut gap_deadline: Option<Instant> = None;
+    let mut last_refresh = Instant::now() - Duration::from_millis(300);
+    let mut diag_tick: u32 = 0;
+
+    loop {
+        let timeout = if let Some(dl) = gap_deadline {
+            dl.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))
+        } else if mgr.session.is_some() {
+            // 4 refrescos/s reproduciendo; ~1/s en pausa para reducir consumo.
+            let interval = if load_state(&shared_state).paused { 900 } else { 250 };
+            let remaining = Duration::from_millis(interval).saturating_sub(last_refresh.elapsed());
+            if remaining.is_zero() {
+                Duration::from_millis(1)
+            } else {
+                remaining
+            }
+        } else {
+            Duration::from_secs(2)
+        };
+
+        match rx.recv_timeout(timeout) {
+            Ok(env) => {
+                last_refresh = Instant::now();
+                if env.urgent {
+                    // Una orden urgente (bandeja/borrado/salida) descarta lo pendiente.
+                    pending.clear();
+                    gap_deadline = None;
+                    let stop = process_job(&mut mgr, env.job, &surface, &shared_state, &shared_diag);
+                    if stop {
+                        break;
+                    }
+                    client = Some(env.client);
+                    next_seq = Some(env.seq.wrapping_add(1));
+                    continue;
+                }
+                match client {
+                    None => {
+                        client = Some(env.client);
+                        next_seq = Some(env.seq);
+                    }
+                    Some(cur) if cur != env.client => {
+                        // Nueva sesión de frontend (recarga de WebView): terminar primero
+                        // lo pendiente del cliente anterior en orden de secuencia.
+                        let mut stop = false;
+                        while let Some((_, (_, job))) = pending.pop_first() {
+                            if process_job(&mut mgr, job, &surface, &shared_state, &shared_diag) {
+                                stop = true;
+                                break;
+                            }
+                        }
+                        if stop {
+                            break;
+                        }
+                        client = Some(env.client);
+                        next_seq = Some(env.seq);
+                        gap_deadline = None;
+                    }
+                    _ => {}
+                }
+                let expected = next_seq.unwrap_or(env.seq);
+                if env.seq < expected {
+                    // Orden repetida o tardía: se atiende sin alterar la secuencia.
+                    if process_job(&mut mgr, env.job, &surface, &shared_state, &shared_diag) {
+                        break;
+                    }
+                    continue;
+                }
+                pending.insert(env.seq, (env.client, env.job));
+                let mut stop = false;
+                while let Some(want) = next_seq {
+                    let Some((_, job)) = pending.remove(&want) else { break };
+                    let should_stop = process_job(&mut mgr, job, &surface, &shared_state, &shared_diag);
+                    next_seq = Some(want.wrapping_add(1));
+                    if should_stop {
+                        stop = true;
+                        break;
+                    }
+                }
+                if stop {
+                    break;
+                }
+                gap_deadline = if pending.is_empty() {
+                    None
+                } else {
+                    Some(Instant::now() + Duration::from_millis(30))
+                };
+                last_refresh = Instant::now();
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(dl) = gap_deadline {
+                    if Instant::now() >= dl {
+                        gap_deadline = None;
+                        if let Some((seq, (_, job))) = pending.pop_first() {
+                            next_seq = Some(seq.wrapping_add(1));
+                            let mut stop = process_job(&mut mgr, job, &surface, &shared_state, &shared_diag);
+                            while !stop {
+                                let Some(want) = next_seq else { break };
+                                let Some((_, next_job)) = pending.remove(&want) else { break };
+                                stop = process_job(&mut mgr, next_job, &surface, &shared_state, &shared_diag);
+                                next_seq = Some(want.wrapping_add(1));
+                            }
+                            if stop {
+                                break;
+                            }
+                            if !pending.is_empty() {
+                                gap_deadline = Some(Instant::now() + Duration::from_millis(30));
+                            }
+                            last_refresh = Instant::now();
+                            continue;
+                        }
+                    }
+                }
+                if gap_deadline.is_none() && pending.is_empty() {
+                    refresh_cache(&mut mgr, &shared_state, &shared_diag, &mut diag_tick);
+                    last_refresh = Instant::now();
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                mgr.shutdown(&surface);
+                break;
+            }
+        }
     }
 }
 

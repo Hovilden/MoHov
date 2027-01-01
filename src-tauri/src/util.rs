@@ -550,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_episodeCodes() {
+    fn parses_episode_codes() {
         assert_eq!(parse_episode_code("Gravity Falls T01-E03"), Some((Some(1), 3)));
         assert_eq!(parse_episode_code("Gravity Falls T01-E18"), Some((Some(1), 18)));
         assert_eq!(parse_episode_code("Yu-Gi-Oh! Duel Monsters - 001"), Some((None, 1)));

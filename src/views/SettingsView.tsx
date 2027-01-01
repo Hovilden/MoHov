@@ -719,7 +719,7 @@ function LibraryTab() {
 // ───────────────────────── Reproducción ─────────────────────────
 
 function PlaybackTab() {
-  const { settings, updateSettings, bootstrap, notify } = useApp();
+  const { settings, updateSettings, setDefaultVolume, bootstrap, notify } = useApp();
   const [audioDraft, setAudioDraft] = useState(settings.audioLanguage);
   const [subDraft, setSubDraft] = useState(settings.subtitleLanguage);
   useEffect(() => setAudioDraft(settings.audioLanguage), [settings.audioLanguage]);
@@ -819,7 +819,7 @@ function PlaybackTab() {
               value={Math.round(settings.volume)}
               onChange={(e) => {
                 const v = Number(e.target.value);
-                void updateSettings({ volume: v }).catch(() => undefined);
+                void setDefaultVolume(v);
               }}
               style={{ ["--range-progress" as string]: `${settings.volume}%` }}
               aria-label="Volumen predeterminado"

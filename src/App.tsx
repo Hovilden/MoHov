@@ -331,6 +331,33 @@ export default function App() {
     [notify],
   );
 
+  const syncVolume = useCallback((volume: number) => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const v = Math.max(0, Math.min(100, volume));
+    if (Math.abs(current.volume - v) < 0.01) return;
+    const next: AppSettings = { ...current, volume: v };
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+
+  const setDefaultVolume = useCallback(
+    async (volume: number) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const v = Math.max(0, Math.min(100, volume));
+      const next: AppSettings = { ...current, volume: v };
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        await api.setVolumePreference(v);
+      } catch (err) {
+        notify(`No se pudo guardar el volumen: ${String(err)}`, "error");
+      }
+    },
+    [notify],
+  );
+
   // ── Biblioteca ──
   const rescan = useCallback(async () => {
     const res = await api.rescanLibrary();
@@ -441,6 +468,8 @@ export default function App() {
       dismissToast,
       updateSettings,
       updateAppearance,
+      syncVolume,
+      setDefaultVolume,
       navigate,
       replaceRoute,
       goBack,
@@ -465,6 +494,8 @@ export default function App() {
     dismissToast,
     updateSettings,
     updateAppearance,
+    syncVolume,
+    setDefaultVolume,
     navigate,
     replaceRoute,
     goBack,

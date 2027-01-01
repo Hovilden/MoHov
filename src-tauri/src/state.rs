@@ -1,6 +1,6 @@
 use crate::config::{load_library, load_settings, Paths};
 use crate::models::{AppSettings, LibraryData};
-use crate::player::{materialize_shaders, PlayerManager};
+use crate::player::{materialize_shaders, PlayerService};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
@@ -8,7 +8,7 @@ pub struct AppState {
     pub paths: Paths,
     pub settings: Mutex<AppSettings>,
     pub library: Mutex<LibraryData>,
-    pub player: Mutex<PlayerManager>,
+    pub player: PlayerService,
     pub server: crate::server::ServerControl,
     pub scanning: AtomicBool,
     pub initializing: AtomicBool,
@@ -34,7 +34,7 @@ impl AppState {
             paths,
             settings: Mutex::new(settings),
             library: Mutex::new(library),
-            player: Mutex::new(PlayerManager::new()),
+            player: PlayerService::new(),
             server: crate::server::ServerControl::new(),
             scanning: AtomicBool::new(false),
             initializing: AtomicBool::new(true),

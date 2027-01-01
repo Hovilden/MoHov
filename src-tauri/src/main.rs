@@ -77,6 +77,7 @@ fn main() {
             commands::player_set_enhancement,
             commands::player_stop,
             commands::player_diagnostics,
+            commands::set_volume_preference,
             commands::open_data_dir,
             commands::open_in_explorer,
             commands::open_external,

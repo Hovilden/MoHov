@@ -30,6 +30,25 @@ export function assetUrl(path?: string | null, version?: number | string | null)
   }
 }
 
+/**
+ * Órdenes del reproductor: cada llamada lleva un id de cliente (esta carga del WebView)
+ * y un número de secuencia creciente. El backend las ejecuta en un hilo dedicado
+ * respetando ese orden aunque los IPC asíncronos lleguen desordenados.
+ */
+const playerClient = (() => {
+  try {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] || 1;
+  } catch {
+    return Math.floor(Math.random() * 0xffffffff) || 1;
+  }
+})();
+let playerSeq = 0;
+function playerInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return invoke<T>(cmd, { ...args, client: playerClient, seq: ++playerSeq });
+}
+
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   frontendReady: () => invoke<void>("frontend_ready"),
@@ -51,7 +70,7 @@ export const api = {
 
   saveProgress: (mediaId: string, episodeId: string | null, label: string, position: number, duration: number) =>
     invoke<ProgressEntry | null>("save_progress", { mediaId, episodeId, label, position, duration }),
-  playerSaveProgress: () => invoke<ProgressEntry | null>("player_save_progress"),
+  playerSaveProgress: () => playerInvoke<ProgressEntry | null>("player_save_progress"),
   setWatched: (mediaId: string, episodeId: string | null, label: string, watched: boolean) =>
     invoke<LibraryPayload>("set_watched", { mediaId, episodeId, label, watched }),
   rateMedia: (mediaId: string, season: number | null, rating: number) =>
@@ -67,20 +86,21 @@ export const api = {
   localServerStop: () => invoke<ServerStatus>("local_server_stop"),
   localServerStatus: () => invoke<ServerStatus>("local_server_status"),
 
-  playerOpen: (request: PlaybackRequest) => invoke<PlayerState>("player_open", { request }),
+  playerOpen: (request: PlaybackRequest) => playerInvoke<PlayerState>("player_open", { request }),
   playerSetRegion: (x: number, y: number, width: number, height: number, scale: number) =>
     invoke<void>("player_set_region", { x, y, width, height, scale }),
   playerSetSurfaceVisible: (visible: boolean) => invoke<void>("player_set_surface_visible", { visible }),
   playerGetState: () => invoke<PlayerState>("player_get_state"),
-  playerPause: (paused: boolean | null) => invoke<PlayerState>("player_pause", { paused }),
-  playerSeek: (seconds: number) => invoke<PlayerState>("player_seek", { seconds }),
-  playerSetVolume: (volume: number) => invoke<PlayerState>("player_set_volume", { volume }),
-  playerSetMuted: (muted: boolean) => invoke<PlayerState>("player_set_muted", { muted }),
+  playerPause: (paused: boolean | null) => playerInvoke<PlayerState>("player_pause", { paused }),
+  playerSeek: (seconds: number) => playerInvoke<PlayerState>("player_seek", { seconds }),
+  playerSetVolume: (volume: number) => playerInvoke<PlayerState>("player_set_volume", { volume }),
+  playerSetMuted: (muted: boolean) => playerInvoke<PlayerState>("player_set_muted", { muted }),
   playerSetTrack: (kind: "audio" | "subtitle", id: number | null) =>
-    invoke<PlayerState>("player_set_track", { kind, id }),
-  playerSetEnhancement: (preset: string) => invoke<PlayerState>("player_set_enhancement", { preset }),
-  playerStop: () => invoke<PlayerState>("player_stop"),
+    playerInvoke<PlayerState>("player_set_track", { kind, id }),
+  playerSetEnhancement: (preset: string) => playerInvoke<PlayerState>("player_set_enhancement", { preset }),
+  playerStop: () => playerInvoke<PlayerState>("player_stop"),
   playerDiagnostics: () => invoke<PlayerDiagnostics>("player_diagnostics"),
+  setVolumePreference: (volume: number) => invoke<number>("set_volume_preference", { volume }),
 
   ensureEpisodeStill: (mediaId: string, episodeId: string) =>
     invoke<string | null>("ensure_episode_still", { mediaId, episodeId }),

@@ -470,19 +470,20 @@ pub fn remove_folder(app: &AppHandle, folder_id: &str) -> Result<LibraryPayload,
 // ───────────────────────── Ajustes ─────────────────────────
 
 pub fn save_user_settings(state: &AppState, incoming: crate::models::AppSettings) -> Result<crate::models::AppSettings, String> {
-    let current_folders = state
-        .settings
-        .lock()
-        .map(|s| s.folders.clone())
-        .unwrap_or_default();
-    let previous_autostart = state
-        .settings
-        .lock()
-        .map(|s| s.autostart)
-        .unwrap_or(false);
+    let (current_folders, previous_autostart, current_volume) = {
+        let current = state
+            .settings
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        (current.folders, current.autostart, current.volume)
+    };
     let mut next = incoming;
     next.folders = current_folders;
-    next.volume = next.volume.clamp(0.0, 100.0);
+    // El volumen lo controla el reproductor (player_set_volume) y se persiste al
+    // instante; la copia que envía el frontend puede estar desactualizada y no debe
+    // sobrescribirlo al guardar otros ajustes (apariencia, mejora por serie, etc.).
+    next.volume = current_volume.clamp(0.0, 100.0);
     next.appearance.brightness = next.appearance.brightness.clamp(75, 125);
     next.appearance.accent = sanitize_hex_color(&next.appearance.accent).unwrap_or_else(|| "#8f1418".into());
     if next.appearance.theme != "dark" && next.appearance.theme != "light" && next.appearance.theme != "auto" {
@@ -500,10 +501,10 @@ pub fn save_user_settings(state: &AppState, incoming: crate::models::AppSettings
             return Err(err);
         }
     }
+    next.first_run_done = true;
     {
         let mut settings = state.settings.lock().map_err(|_| "Ajustes bloqueados".to_string())?;
         *settings = next.clone();
-        settings.first_run_done = true;
         save_settings(&state.paths, &settings)?;
     }
     Ok(next)
@@ -571,27 +572,37 @@ pub fn apply_match(app: &AppHandle, item_id: &str, online_id: &str, online_kind:
     let state = app.state::<AppState>();
     let settings = state.settings.lock().map(|g| g.clone()).unwrap_or_default();
     let client = metadata::image_client()?;
-    let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
-    let item = lib
-        .items
-        .iter_mut()
-        .find(|i| i.id == item_id)
-        .ok_or_else(|| "El título ya no existe en la biblioteca.".to_string())?;
+    // Trabajar sobre una copia: las peticiones de red y descargas de imágenes no deben
+    // retener el lock de la biblioteca (bloquearía la ficha, el escaneo o el progreso).
+    let mut item = {
+        let lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        lib.items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .ok_or_else(|| "El título ya no existe en la biblioteca.".to_string())?
+    };
     // Con clave de TMDB intentamos primero la ficha en español; si no hay coincidencia,
     // aplicamos exactamente el resultado elegido en Cinemeta.
     let mut applied_tmdb = false;
     if !settings.tmdb_api_key.trim().is_empty() {
         let mut probe = item.clone();
         if metadata::apply_tmdb_by_title(&client, &mut probe, &settings, &state.paths.images_dir).is_ok() {
-            *item = probe;
+            item = probe;
             applied_tmdb = true;
         }
     }
     if !applied_tmdb {
-        metadata::apply_online_match(&client, item, online_id, online_kind, &state.paths.images_dir)?;
+        metadata::apply_online_match(&client, &mut item, online_id, online_kind, &state.paths.images_dir)?;
     }
-    save_library(&state.paths, &lib)?;
-    drop(lib);
+    {
+        let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        let Some(slot) = lib.items.iter_mut().find(|i| i.id == item_id) else {
+            return Err("El título ya no existe en la biblioteca.".to_string());
+        };
+        *slot = item;
+        save_library(&state.paths, &lib)?;
+    }
     let payload = build_payload(&state);
     emit_library(app, &payload);
     Ok(payload)
@@ -612,6 +623,22 @@ pub fn save_progress_for(
     }
     let key = episode_id.unwrap_or(media_id).to_string();
     let finished = position >= duration * 0.92 || (duration - position) <= 15.0 && position > 60.0;
+    let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+    // Salir en los primeros segundos no debe borrar un estado «visto» ya guardado
+    // (p. ej. abrir una película vista y volver atrás antes de los 3 s).
+    if !finished && position < 3.0 {
+        if let Some(existing) = lib.progress.get(&key) {
+            if existing.finished {
+                return Ok(Some(existing.clone()));
+            }
+        }
+        if lib.progress.remove(&key).is_none() {
+            return Ok(None);
+        }
+        crate::history::sync_after_progress(&state.paths.history_images_dir, &mut lib, media_id);
+        save_library(&state.paths, &lib)?;
+        return Ok(None);
+    }
     let entry = ProgressEntry {
         media_id: media_id.to_string(),
         episode_id: episode_id.map(|s| s.to_string()),
@@ -621,13 +648,6 @@ pub fn save_progress_for(
         updated_at: unix_now(),
         finished,
     };
-    let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
-    if !finished && position < 3.0 {
-        lib.progress.remove(&key);
-        crate::history::sync_after_progress(&state.paths.history_images_dir, &mut lib, media_id);
-        save_library(&state.paths, &lib)?;
-        return Ok(None);
-    }
     lib.progress.insert(key, entry.clone());
     crate::history::sync_after_progress(&state.paths.history_images_dir, &mut lib, media_id);
     save_library(&state.paths, &lib)?;
@@ -647,51 +667,17 @@ pub fn save_progress_from_snapshot(state: &AppState, snap: &crate::player::Progr
 }
 
 pub fn sync_video_surface(state: &AppState) {
-    if let Ok(mut player) = state.player.lock() {
-        player.sync_video_surface();
-    }
+    // Solo toca atómicos y Win32: nunca espera al hilo del reproductor ni a libmpv.
+    state.player.surface().sync();
 }
 
 pub fn hide_video_surface(state: &AppState) {
-    if let Ok(mut player) = state.player.lock() {
-        player.hide_video_surface();
-    }
+    state.player.surface().hide();
 }
 
-pub fn player_save_progress(state: &AppState) -> Result<Option<ProgressEntry>, String> {
-    let snap = {
-        let player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-        player.snapshot_progress()
-    };
-    match snap {
-        Some(s) => save_progress_from_snapshot(state, &s),
-        None => Ok(None),
-    }
-}
-
-pub fn stop_player_on_exit<R: Runtime>(_app: &AppHandle<R>, state: &AppState) {
-    let snap = {
-        let mut player = match state.player.lock() {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-        let snap = player.stop_and_collect();
-        player.shutdown();
-        snap
-    };
-    if let Some(s) = snap {
-        let _ = save_progress_from_snapshot(state, &s);
-    }
-}
-
-pub fn stop_player<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> crate::models::PlayerState {
-    let snap = {
-        let mut player = match state.player.lock() {
-            Ok(p) => p,
-            Err(_) => return crate::models::PlayerState::default(),
-        };
-        player.stop_and_collect()
-    };
+/// Guarda el progreso de una sesión detenida y notifica a la interfaz. Lo usan tanto
+/// el comando `player_stop` como la bandeja/borrado.
+pub fn complete_stop<R: Runtime>(app: &AppHandle<R>, state: &AppState, snap: Option<crate::player::ProgressSnapshot>) -> crate::models::PlayerState {
     if let Some(s) = snap {
         if let Err(err) = save_progress_from_snapshot(state, &s) {
             eprintln!("[MoHov] No se pudo guardar el progreso al detener: {err}");
@@ -700,6 +686,18 @@ pub fn stop_player<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> crate::m
         emit_library(app, &payload);
     }
     crate::models::PlayerState::default()
+}
+
+pub fn stop_player_on_exit<R: Runtime>(_app: &AppHandle<R>, state: &AppState) {
+    let snap = state.player.shutdown_blocking(std::time::Duration::from_secs(3));
+    if let Some(s) = snap {
+        let _ = save_progress_from_snapshot(state, &s);
+    }
+}
+
+pub fn stop_player<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> crate::models::PlayerState {
+    let snap = state.player.stop_urgent_blocking(std::time::Duration::from_secs(4));
+    complete_stop(app, state, snap)
 }
 
 pub fn set_watched(
@@ -1112,9 +1110,8 @@ pub fn delete_media(app: &AppHandle, state: &AppState, media_id: &str, delete_fi
     };
     let playing_this = state
         .player
-        .lock()
-        .ok()
-        .map(|p| p.current_media_id().map(|m| m == media_id).unwrap_or(false))
+        .current_media_id()
+        .map(|m| m == media_id)
         .unwrap_or(false);
     if playing_this {
         let _ = stop_player(app, state);
@@ -1162,6 +1159,7 @@ pub fn delete_media(app: &AppHandle, state: &AppState, media_id: &str, delete_fi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{AppSettings, LibraryData};
 
     #[test]
     fn sanitizes_colors() {
@@ -1169,5 +1167,70 @@ mod tests {
         assert_eq!(sanitize_hex_color("840000"), Some("#840000".into()));
         assert_eq!(sanitize_hex_color("#zzzzzz"), None);
         assert_eq!(sanitize_hex_color(""), None);
+    }
+
+    fn test_app_state(tag: &str) -> AppState {
+        let root = std::env::temp_dir().join(format!("mohov_lib_test_{}_{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = crate::config::Paths {
+            data_dir: root.clone(),
+            cache_dir: root.join("cache"),
+            images_dir: root.join("cache/images"),
+            people_dir: root.join("cache/people"),
+            history_images_dir: root.join("cache/history"),
+            episode_stills_dir: root.join("cache/episode-stills"),
+            shaders_dir: root.join("shaders"),
+            shader_cache_dir: root.join("cache/shader-cache"),
+            logs_dir: root.join("logs"),
+            config_file: root.join("config.json"),
+            library_file: root.join("library.json"),
+            jellyfin_snapshot_file: root.join("cache/jellyfin-snapshot.json"),
+            episode_cache_file: root.join("cache/series-episodes.json"),
+            segments_cache_file: root.join("cache/segments-cache.json"),
+            settings_backup_file: root.join("config.backup.json"),
+        };
+        paths.ensure().unwrap();
+        AppState {
+            paths,
+            settings: std::sync::Mutex::new(AppSettings::default()),
+            library: std::sync::Mutex::new(LibraryData { version: 1, ..Default::default() }),
+            player: crate::player::PlayerService::new(),
+            server: crate::server::ServerControl::new(),
+            scanning: std::sync::atomic::AtomicBool::new(false),
+            initializing: std::sync::atomic::AtomicBool::new(false),
+            shutting_down: std::sync::atomic::AtomicBool::new(false),
+            tray_hidden: std::sync::atomic::AtomicBool::new(false),
+            launch_minimized: false,
+        }
+    }
+
+    #[test]
+    fn leaving_early_keeps_finished_state() {
+        let state = test_app_state("progress");
+        let done = save_progress_for(&state, "mv_test", None, "Peli", 100.0, 100.0).unwrap().unwrap();
+        assert!(done.finished);
+        // Salir antes de 3 s de una película ya vista no debe borrar el estado visto.
+        let early = save_progress_for(&state, "mv_test", None, "Peli", 1.2, 100.0).unwrap();
+        assert!(early.as_ref().map(|e| e.finished).unwrap_or(false));
+        let stored = state.library.lock().unwrap().progress.get("mv_test").cloned().unwrap();
+        assert!(stored.finished);
+        // Un título no visto que sale antes de 3 s no deja entrada de progreso.
+        assert!(save_progress_for(&state, "mv_other", None, "Otra", 2.0, 100.0).unwrap().is_none());
+        assert!(!state.library.lock().unwrap().progress.contains_key("mv_other"));
+        let _ = std::fs::remove_dir_all(&state.paths.data_dir);
+    }
+
+    #[test]
+    fn saving_settings_keeps_player_volume() {
+        let state = test_app_state("settings");
+        state.settings.lock().unwrap().volume = 55.0;
+        let mut incoming = AppSettings::default();
+        incoming.volume = 38.0; // copia desactualizada del frontend
+        incoming.first_run_done = false;
+        let saved = save_user_settings(&state, incoming).unwrap();
+        assert_eq!(saved.volume, 55.0, "el volumen del reproductor no debe sobrescribirse");
+        assert!(saved.first_run_done);
+        assert_eq!(state.settings.lock().unwrap().volume, 55.0);
+        let _ = std::fs::remove_dir_all(&state.paths.data_dir);
     }
 }

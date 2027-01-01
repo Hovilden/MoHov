@@ -7,6 +7,7 @@ use crate::models::{
 use crate::state::AppState;
 use crate::tray;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 // ───────────────────────── Aplicación ─────────────────────────
@@ -117,43 +118,65 @@ pub async fn apply_online_match(
 // ───────────────────────── Progreso ─────────────────────────
 
 #[tauri::command]
-pub fn save_progress(
-    state: State<'_, AppState>,
+pub async fn save_progress(
+    app: AppHandle,
     media_id: String,
     episode_id: Option<String>,
     label: String,
     position: f64,
     duration: f64,
 ) -> Result<Option<ProgressEntry>, String> {
-    library::save_progress_for(&state, &media_id, episode_id.as_deref(), &label, position, duration)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::save_progress_for(&state, &media_id, episode_id.as_deref(), &label, position, duration)
+    })
+    .await
+    .map_err(|e| format!("No se pudo guardar el progreso: {e}"))?
 }
 
 #[tauri::command]
-pub fn player_save_progress(state: State<'_, AppState>) -> Result<Option<ProgressEntry>, String> {
-    library::player_save_progress(&state)
-}
-
-#[tauri::command]
-pub fn set_watched(
-    app: AppHandle,
+pub async fn player_save_progress(
     state: State<'_, AppState>,
+    client: u64,
+    seq: u64,
+) -> Result<Option<ProgressEntry>, String> {
+    let rx = state.player.snapshot(client, seq);
+    let snap = await_player(rx).await?;
+    match snap {
+        Some(s) => library::save_progress_from_snapshot(&state, &s),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn set_watched(
+    app: AppHandle,
     media_id: String,
     episode_id: Option<String>,
     label: String,
     watched: bool,
 ) -> Result<LibraryPayload, String> {
-    library::set_watched(&app, &state, &media_id, episode_id.as_deref(), &label, watched)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::set_watched(&app, &state, &media_id, episode_id.as_deref(), &label, watched)
+    })
+    .await
+    .map_err(|e| format!("No se pudo actualizar el estado visto: {e}"))?
 }
 
 #[tauri::command]
-pub fn rate_media(
+pub async fn rate_media(
     app: AppHandle,
-    state: State<'_, AppState>,
     media_id: String,
     season: Option<i32>,
     rating: f32,
 ) -> Result<LibraryPayload, String> {
-    library::rate_media(&app, &state, &media_id, season, rating)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::rate_media(&app, &state, &media_id, season, rating)
+    })
+    .await
+    .map_err(|e| format!("No se pudo guardar la calificación: {e}"))?
 }
 
 #[tauri::command]
@@ -169,8 +192,13 @@ pub async fn add_online_history(
 }
 
 #[tauri::command]
-pub fn remove_history_entry(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<LibraryPayload, String> {
-    library::remove_history_entry(&app, &state, &id)
+pub async fn remove_history_entry(app: AppHandle, id: String) -> Result<LibraryPayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::remove_history_entry(&app, &state, &id)
+    })
+    .await
+    .map_err(|e| format!("No se pudo quitar del historial: {e}"))?
 }
 
 #[tauri::command]
@@ -232,27 +260,44 @@ pub fn local_server_status(state: State<'_, AppState>) -> crate::models::ServerS
 
 // ───────────────────────── Reproducción (libmpv) ─────────────────────────
 
+/// Espera la respuesta del hilo del reproductor sin bloquear el hilo principal ni un
+/// hilo del pool async de Tauri.
+async fn await_player<T: Send + 'static>(rx: Receiver<T>) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| format!("El reproductor no respondió: {e}"))?
+        .map_err(|_| "El reproductor no respondió (operación cancelada)".to_string())
+}
+
 #[tauri::command]
-pub fn player_open(
+pub async fn player_open(
+    app: AppHandle,
     state: State<'_, AppState>,
     window: WebviewWindow,
     request: PlaybackRequest,
+    client: u64,
+    seq: u64,
 ) -> Result<PlayerState, String> {
-    // Guardar el progreso de la sesión anterior antes de reemplazarla.
-    let previous = {
-        let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-        player.stop_and_collect()
-    };
-    if let Some(snap) = previous {
-        let _ = library::save_progress_from_snapshot(&state, &snap);
+    // Si la ventana está oculta en la bandeja o la app se está cerrando, una orden
+    // tardía del WebView (que ya se está destruyendo) no debe reabrir la reproducción.
+    if state.tray_hidden.load(Ordering::SeqCst) || state.shutting_down.load(Ordering::SeqCst) {
+        return Err("La ventana está oculta en la bandeja.".into());
     }
-
-    let hwnd = window.hwnd().map_err(|e| format!("No se pudo obtener la ventana: {e}"))?;
+    let hwnd = window
+        .hwnd()
+        .map_err(|e| format!("No se pudo obtener la ventana: {e}"))?;
     let parent = hwnd.0 as isize;
     let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let paths = state.paths.clone();
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.open(parent, &paths, &settings, request)
+    let rx = state.player.open(client, seq, app, parent, settings, paths, request);
+    let reply = await_player(rx).await?;
+    // Guardar el progreso de la sesión anterior antes de reemplazarla.
+    if let Some(snap) = reply.previous {
+        if let Err(err) = library::save_progress_from_snapshot(&state, &snap) {
+            eprintln!("[MoHov] No se pudo guardar el progreso anterior: {err}");
+        }
+    }
+    reply.result
 }
 
 #[tauri::command]
@@ -264,40 +309,55 @@ pub fn player_set_region(
     height: f64,
     scale: f64,
 ) -> Result<(), String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.set_region(x, y, width, height, scale)
-}
-
-#[tauri::command]
-pub fn player_set_surface_visible(state: State<'_, AppState>, visible: bool) -> Result<(), String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.set_surface_visible(visible);
+    let _ = (x, y, width, height, scale);
+    state.player.surface().sync();
     Ok(())
 }
 
 #[tauri::command]
+pub fn player_set_surface_visible(state: State<'_, AppState>, visible: bool) -> Result<(), String> {
+    state.player.surface().set_visible(visible);
+    Ok(())
+}
+
+/// Estado cacheado por el hilo del reproductor: respuesta inmediata, sin tocar libmpv
+/// en el hilo principal (aunque el reproductor esté compilando shaders).
+#[tauri::command]
 pub fn player_get_state(state: State<'_, AppState>) -> PlayerState {
-    state.player.lock().map(|p| p.state()).unwrap_or_default()
+    state.player.cached_state()
 }
 
 #[tauri::command]
-pub fn player_pause(state: State<'_, AppState>, paused: Option<bool>) -> Result<PlayerState, String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.pause(paused)
+pub async fn player_pause(
+    state: State<'_, AppState>,
+    paused: Option<bool>,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.pause(client, seq, paused);
+    await_player(rx).await?
 }
 
 #[tauri::command]
-pub fn player_seek(state: State<'_, AppState>, seconds: f64) -> Result<PlayerState, String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.seek(seconds)
+pub async fn player_seek(
+    state: State<'_, AppState>,
+    seconds: f64,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.seek(client, seq, seconds);
+    await_player(rx).await?
 }
 
 #[tauri::command]
-pub fn player_set_volume(state: State<'_, AppState>, volume: f64) -> Result<PlayerState, String> {
-    let result = {
-        let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-        player.set_volume(volume)
-    };
+pub async fn player_set_volume(
+    state: State<'_, AppState>,
+    volume: f64,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.set_volume(client, seq, volume);
+    let result = await_player(rx).await?;
     if result.is_ok() {
         if let Ok(mut settings) = state.settings.lock() {
             settings.volume = volume.clamp(0.0, 100.0);
@@ -309,32 +369,66 @@ pub fn player_set_volume(state: State<'_, AppState>, volume: f64) -> Result<Play
 }
 
 #[tauri::command]
-pub fn player_set_muted(state: State<'_, AppState>, muted: bool) -> Result<PlayerState, String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.set_muted(muted)
+pub async fn player_set_muted(
+    state: State<'_, AppState>,
+    muted: bool,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.set_muted(client, seq, muted);
+    await_player(rx).await?
 }
 
 #[tauri::command]
-pub fn player_set_track(state: State<'_, AppState>, kind: String, id: Option<i64>) -> Result<PlayerState, String> {
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.set_track(&kind, id)
+pub async fn player_set_track(
+    state: State<'_, AppState>,
+    kind: String,
+    id: Option<i64>,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.set_track(client, seq, kind, id);
+    await_player(rx).await?
 }
 
 #[tauri::command]
-pub fn player_set_enhancement(state: State<'_, AppState>, preset: String) -> Result<PlayerState, String> {
+pub async fn player_set_enhancement(
+    state: State<'_, AppState>,
+    preset: String,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
     let paths = state.paths.clone();
-    let mut player = state.player.lock().map_err(|_| "Reproductor bloqueado".to_string())?;
-    player.set_enhancement(&preset, &paths)
+    let rx = state.player.set_enhancement(client, seq, preset, paths);
+    await_player(rx).await?
 }
 
 #[tauri::command]
-pub fn player_stop(app: AppHandle, state: State<'_, AppState>) -> PlayerState {
-    library::stop_player(&app, &state)
+pub async fn player_stop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    client: u64,
+    seq: u64,
+) -> Result<PlayerState, String> {
+    let rx = state.player.stop(client, seq);
+    let snap = await_player(rx).await.ok().flatten();
+    Ok(library::complete_stop(&app, &state, snap))
 }
 
 #[tauri::command]
 pub fn player_diagnostics(state: State<'_, AppState>) -> PlayerDiagnostics {
-    state.player.lock().map(|p| p.diagnostics()).unwrap_or_default()
+    state.player.cached_diagnostics()
+}
+
+/// Volumen predeterminado (Configuración → Reproducción). El volumen vivo del
+/// reproductor lo fija `player_set_volume`; este comando guarda el ajuste general.
+#[tauri::command]
+pub fn set_volume_preference(state: State<'_, AppState>, volume: f64) -> Result<f64, String> {
+    let v = volume.clamp(0.0, 100.0);
+    let mut settings = state.settings.lock().map_err(|_| "Ajustes bloqueados".to_string())?;
+    settings.volume = v;
+    save_settings(&state.paths, &settings)?;
+    Ok(v)
 }
 
 // ───────────────────────── Utilidades del sistema ─────────────────────────
@@ -401,8 +495,13 @@ pub async fn ensure_episode_still(
 }
 
 #[tauri::command]
-pub fn estimate_delete_size(state: State<'_, AppState>, media_id: String) -> Result<u64, String> {
-    library::estimate_delete_size(&state, &media_id)
+pub async fn estimate_delete_size(app: AppHandle, media_id: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::estimate_delete_size(&state, &media_id)
+    })
+    .await
+    .map_err(|e| format!("No se pudo calcular el espacio a liberar: {e}"))?
 }
 
 #[tauri::command]
