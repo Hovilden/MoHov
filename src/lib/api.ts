@@ -73,6 +73,7 @@ export const api = {
   playerSaveProgress: () => playerInvoke<ProgressEntry | null>("player_save_progress"),
   setWatched: (mediaId: string, episodeId: string | null, label: string, watched: boolean) =>
     invoke<LibraryPayload>("set_watched", { mediaId, episodeId, label, watched }),
+  dismissContinue: (mediaId: string) => invoke<LibraryPayload>("dismiss_continue_watching", { mediaId }),
   rateMedia: (mediaId: string, season: number | null, rating: number) =>
     invoke<LibraryPayload>("rate_media", { mediaId, season, rating }),
   addOnlineHistory: (onlineId: string, onlineKind: string, rating: number | null = null) =>

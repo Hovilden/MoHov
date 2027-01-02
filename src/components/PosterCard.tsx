@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bin, Clapperboard, FolderOpen, HardDrive, Layers, Play, Star, Tv } from "@keyline-icons/react";
+import { Bin, Clapperboard, FolderOpen, HardDrive, Layers, Play, Star, Tv, X } from "@keyline-icons/react";
 import { SmartImage } from "./Artwork";
 import { getEpisodeStill } from "../lib/stills";
 import { ActionMenu } from "./ActionMenu";
@@ -323,15 +323,31 @@ interface LandscapeCardProps {
   item: MediaSummary;
   entry: ProgressEntry;
   onOpen: (id: string) => void;
+  /** Si se indica, la tarjeta ofrece quitarla de «Continuar viendo» (sin borrar el progreso). */
+  onDismiss?: () => void;
 }
 
-export function LandscapeCard({ item, entry, onOpen }: LandscapeCardProps) {
+export function LandscapeCard({ item, entry, onOpen, onDismiss }: LandscapeCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const tip = useMediaTip();
   const grad = fallbackGradient(item.title);
   const pct = progressPercent(entry);
   return (
     <div className="landscape-card">
+      {onDismiss && (
+        <button
+          type="button"
+          className="landscape-dismiss"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss();
+          }}
+          title="Quitar de Continuar viendo"
+          aria-label={`Quitar ${item.title} de Continuar viendo`}
+        >
+          <X size={15} />
+        </button>
+      )}
       <button className="landscape-open" onClick={() => onOpen(item.id)} aria-label={`Continuar ${item.title}`} {...tip.handlers}>
         <div className="landscape-art" style={{ background: `linear-gradient(135deg, ${grad.from}, ${grad.to})` }}>
           <SmartImage
@@ -365,6 +381,15 @@ export function LandscapeCard({ item, entry, onOpen }: LandscapeCardProps) {
         buttonClassName="card-menu-trigger"
         label={`Opciones de ${item.title}`}
         actions={[
+          ...(onDismiss
+            ? [
+                {
+                  label: "Quitar de Continuar viendo",
+                  icon: <X size={16} />,
+                  onClick: onDismiss,
+                },
+              ]
+            : []),
           {
             label: "Borrar del disco…",
             icon: <Bin size={16} />,

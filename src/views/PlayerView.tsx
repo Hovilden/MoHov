@@ -41,6 +41,8 @@ import {
   getNextEpisode,
   getPreviousEpisode,
   isLastEpisodeOfSeason,
+  snapVolume,
+  VOLUME_STEP,
 } from "../lib/format";
 import type {
   EnhancementInfo,
@@ -58,6 +60,26 @@ interface PlayerViewProps {
   playback: { item: MediaItem; request: PlaybackRequest };
   onBack: () => void;
   onFullscreenChange: (fullscreen: boolean) => void;
+  /** Avisa cuando el video nativo está realmente visible detrás (para la ventana transparente). */
+  onVideoLiveChange: (live: boolean) => void;
+}
+
+/** Espera a que el WebView pinte el fotograma en curso (doble rAF con respaldo). */
+function waitForPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    try {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(finish));
+    } catch {
+      /* sin rAF */
+    }
+    window.setTimeout(finish, 90);
+  });
 }
 
 type SegmentKind = "recap" | "intro" | "outro";
@@ -227,7 +249,7 @@ function Scrubber({
 
 const HIDE_DELAY = 3000;
 
-export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewProps) {
+export function PlayerView({ playback, onBack, onFullscreenChange, onVideoLiveChange }: PlayerViewProps) {
   const { bootstrap, settings, library, notify, mergeProgress, updateSettings, syncVolume } = useApp();
   const { item } = playback;
   const catalog = bootstrap.enhancements;
@@ -263,6 +285,7 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
   const [diagError, setDiagError] = useState("");
   const [uiVisible, setUiVisible] = useState(true);
   const [scrubbing, setScrubbing] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const endedHandledRef = useRef(false);
   const openedOnceRef = useRef(false);
   const scrubCommitRef = useRef<(s: number) => void>(() => undefined);
@@ -273,6 +296,13 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
   const blockHideRef = useRef(true);
   const volumeTimerRef = useRef<number | null>(null);
   const pendingVolumeRef = useRef<number | null>(null);
+  // Valor ya enviado al reproductor cuya respuesta aún no llega (evita que un
+  // sondeo intermedio devuelva el volumen anterior y haga rebotar el deslizador).
+  const sentVolumeRef = useRef<number | null>(null);
+  // Marca cada cambio de volumen/silencio para que un sondeo en vuelo no pise el
+  // valor optimista del deslizador (causa del rebote al hacer clic).
+  const volumeEpochRef = useRef(0);
+  const flushVolumeRef = useRef<() => void>(() => undefined);
   const enhancementBusyRef = useRef(false);
 
   useEffect(() => {
@@ -382,6 +412,16 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
         // Si mientras tanto se abrió otro episodio (siguiente/anterior rápido), la
         // respuesta de la apertura anterior no debe pisar el estado de la nueva.
         if (!mountedRef.current || token !== sessionTokenRef.current) return;
+        // Normaliza el volumen heredado (p. ej. 57 → 55) para que todos los saltos
+        // sean de 5 % y el deslizador y el valor real coincidan siempre.
+        const snapped = snapVolume(st.volume);
+        if (st.active && snapped !== st.volume) {
+          pendingVolumeRef.current = snapped;
+          volumeEpochRef.current++;
+          st.volume = snapped;
+          if (volumeTimerRef.current) window.clearTimeout(volumeTimerRef.current);
+          volumeTimerRef.current = window.setTimeout(() => flushVolumeRef.current(), 20);
+        }
         setState(st);
         stateRef.current = st;
       } catch (err) {
@@ -493,6 +533,8 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
       setEnded(true);
       setState(null);
       stateRef.current = null;
+      // La pantalla de fin ya está pintada (opaca) antes de ocultar la superficie de video.
+      await waitForPaint();
       if (opts?.viaCredits) {
         // Llegada a los créditos (IntroDB): detener y marcar como visto aunque falte metraje.
         try {
@@ -555,6 +597,7 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
       timer = window.setTimeout(() => void tick(), delay);
     };
     const tick = async () => {
+      const epochAtStart = volumeEpochRef.current;
       try {
         const st = await api.playerGetState();
         if (cancelled || endedHandledRef.current) return;
@@ -574,7 +617,18 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
           void handleEnded();
           return;
         }
-        const effective = reconcilePosition(st);
+        let effective = reconcilePosition(st);
+        // Mientras haya un cambio de volumen/silencio pendiente (o el sondeo salió
+        // antes de aplicarlo), se conserva el valor local para que el deslizador no rebote.
+        const local = stateRef.current;
+        if (
+          local &&
+          (pendingVolumeRef.current !== null || sentVolumeRef.current !== null || volumeEpochRef.current !== epochAtStart)
+        ) {
+          effective = { ...effective, volume: local.volume, muted: local.muted };
+        } else if (effective.volume !== snapVolume(effective.volume)) {
+          effective = { ...effective, volume: snapVolume(effective.volume) };
+        }
         stateRef.current = effective;
         setState(effective);
       } catch {
@@ -697,27 +751,42 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
     const value = pendingVolumeRef.current;
     pendingVolumeRef.current = null;
     if (value === null) return;
+    sentVolumeRef.current = value;
     api
       .playerSetVolume(value)
       .then((next) => {
+        volumeEpochRef.current++;
+        // Llegó la respuesta de una orden antigua: hay otra más reciente en camino.
+        if (sentVolumeRef.current !== value) return;
+        sentVolumeRef.current = null;
+        // Si mientras tanto hubo otro cambio esperando su turno, no pisarlo.
+        if (pendingVolumeRef.current !== null) return;
         // Solo sincroniza los campos de volumen: no pisar pausa/posición más recientes.
         if (stateRef.current?.active) {
-          stateRef.current = { ...stateRef.current, volume: next.volume, muted: next.muted };
+          stateRef.current = { ...stateRef.current, volume: snapVolume(next.volume), muted: next.muted };
         }
         // Mantener el volumen de la interfaz al día para que otros ajustes no lo pisen.
-        syncVolume(next.volume);
+        syncVolume(snapVolume(next.volume));
       })
-      .catch(() => undefined);
+      .catch(() => {
+        volumeEpochRef.current++;
+        if (sentVolumeRef.current === value) sentVolumeRef.current = null;
+      });
   }, [syncVolume]);
+  flushVolumeRef.current = flushVolume;
 
   const changeVolume = useCallback(
     (value: number) => {
-      const clamped = Math.max(0, Math.min(100, value));
-      setState((prev) => (prev ? { ...prev, volume: clamped, muted: clamped <= 0 ? prev.muted : false } : prev));
+      const clamped = snapVolume(value);
       const st = stateRef.current;
+      volumeEpochRef.current++;
+      // Optimista: el deslizador y la lectura muestran ya el volumen final elegido.
+      setState((prev) => (prev ? { ...prev, volume: clamped, muted: clamped <= 0 ? prev.muted : false } : prev));
       if (st) {
         stateRef.current = { ...st, volume: clamped, muted: clamped <= 0 ? st.muted : false };
-        if (st.muted && clamped > 0) void api.playerSetMuted(false).catch(() => undefined);
+        if (st.muted && clamped > 0) {
+          void api.playerSetMuted(false).catch(() => undefined);
+        }
       }
       // Arrastrar el deslizador dispara decenas de eventos: se agrupan en una sola
       // orden al hilo del reproductor (y una sola escritura de config.json).
@@ -732,7 +801,7 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
     (delta: number) => {
       const st = stateRef.current;
       if (!st) return;
-      changeVolume(Math.max(0, Math.min(100, (st.volume || 0) + delta)));
+      changeVolume((st.volume || 0) + delta);
     },
     [changeVolume],
   );
@@ -741,11 +810,20 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
     const st = stateRef.current;
     if (!st?.active) return;
     const nextMuted = !st.muted;
+    volumeEpochRef.current++;
+    stateRef.current = { ...st, muted: nextMuted };
+    setState((prev) => (prev ? { ...prev, muted: nextMuted } : prev));
     api
       .playerSetMuted(nextMuted)
       .then((next) => {
-        stateRef.current = next;
-        setState(next);
+        volumeEpochRef.current++;
+        const cur = stateRef.current;
+        if (!cur?.active) return;
+        // Si hay un volumen pendiente de aplicar, se conserva el valor local.
+        const keepVolume = pendingVolumeRef.current !== null || sentVolumeRef.current !== null;
+        const merged = { ...cur, muted: next.muted, volume: keepVolume ? cur.volume : snapVolume(next.volume) };
+        stateRef.current = merged;
+        setState((prev) => (prev ? { ...prev, muted: merged.muted, volume: merged.volume } : prev));
       })
       .catch((err) => notify(String(err), "error"));
   }, [notify]);
@@ -832,6 +910,10 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
 
   const handleBack = useCallback(async () => {
     setPopover(null);
+    // Primero se pinta la ventana opaca: la superficie de video se oculta después,
+    // así nunca se ve el escritorio a través de la ventana al salir del reproductor.
+    setExiting(true);
+    await waitForPaint();
     // No bloquear la salida más de 600 ms si libmpv está ocupado (p. ej. compilando
     // shaders en D3D11): la orden de parada queda encolada y se completa sola.
     try {
@@ -1050,10 +1132,17 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
   const endedBackdrop = item.backdrop || item.poster;
   const showEndedOverlay = ended || !!error;
   const isLoading = !ended && !error && !!state?.active && (state.starting || !state.duration);
-  const showVeil = !showEndedOverlay && (!state?.active || isLoading);
+  const showVeil = !showEndedOverlay && (exiting || !state?.active || isLoading);
   const showChrome = !showEndedOverlay;
   const chromeHidden = !uiVisible && !blocked;
-  const volumeValue = Math.round(state?.muted ? 0 : state?.volume ?? settings.volume);
+  const volumeValue = snapVolume(state?.muted ? 0 : state?.volume ?? settings.volume);
+  // El fondo de la ventana solo se vuelve transparente cuando el video nativo está
+  // detrás (sesión activa, sin velo, sin pantalla de fin ni diagnóstico abierto).
+  const videoLive = !exiting && !showEndedOverlay && !diagOpen && !!state?.active && !state.starting && (state.duration ?? 0) > 0;
+  useEffect(() => {
+    onVideoLiveChange(videoLive);
+  }, [videoLive, onVideoLiveChange]);
+  useEffect(() => () => onVideoLiveChange(false), [onVideoLiveChange]);
 
   // Segmento activo (resumen / introducción / ending / créditos) según IntroDB.
   const activeSegment = showEndedOverlay || !state?.active ? null : findActiveSegment(segments, state.position || 0, state.duration || 0);
@@ -1089,7 +1178,7 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
       {showVeil && (
         <div className="player-veil">
           <LoaderCircle size={30} className="spin" />
-          <span>{state?.starting ? "Cargando video…" : "Preparando la reproducción…"}</span>
+          <span>{exiting ? "Volviendo…" : state?.starting ? "Cargando video…" : "Preparando la reproducción…"}</span>
         </div>
       )}
 
@@ -1298,13 +1387,21 @@ export function PlayerView({ playback, onBack, onFullscreenChange }: PlayerViewP
                       type="range"
                       min={0}
                       max={100}
-                      step={1}
+                      step={VOLUME_STEP}
                       value={volumeValue}
                       onChange={(e) => changeVolume(Number(e.target.value))}
                       style={{ ["--range-progress" as string]: `${volumeValue}%` }}
                       aria-label="Volumen"
-                      title={`Volumen ${volumeValue}%`}
+                      aria-valuetext={`${volumeValue} %`}
+                      title={`Volumen ${volumeValue}% (saltos de ${VOLUME_STEP}%)`}
                     />
+                    <span
+                      className={`volume-readout ${state?.muted || volumeValue === 0 ? "is-muted" : ""}`}
+                      title={state?.muted ? "Silenciado" : `Volumen ${volumeValue}%`}
+                      aria-hidden="true"
+                    >
+                      {volumeValue}%
+                    </span>
                   </div>
                 </div>
 

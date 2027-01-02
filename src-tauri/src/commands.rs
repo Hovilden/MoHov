@@ -164,6 +164,20 @@ pub async fn set_watched(
     .map_err(|e| format!("No se pudo actualizar el estado visto: {e}"))?
 }
 
+/// Quita un título de «Continuar viendo» conservando su progreso y su estado visto.
+#[tauri::command]
+pub async fn dismiss_continue_watching(
+    app: AppHandle,
+    media_id: String,
+) -> Result<LibraryPayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        library::dismiss_continue(&app, &state, &media_id)
+    })
+    .await
+    .map_err(|e| format!("No se pudo quitar de Continuar viendo: {e}"))?
+}
+
 #[tauri::command]
 pub async fn rate_media(
     app: AppHandle,

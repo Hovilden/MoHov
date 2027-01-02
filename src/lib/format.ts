@@ -64,6 +64,15 @@ export function progressPercent(entry?: ProgressEntry | null): number {
   return Math.max(0, Math.min(100, (entry.position / entry.duration) * 100));
 }
 
+/** El volumen se ajusta en saltos de 5 % (0, 5, 10, …, 100). */
+export const VOLUME_STEP = 5;
+
+/** Redondea un volumen al múltiplo de 5 % más cercano y lo limita a 0–100. */
+export function snapVolume(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value / VOLUME_STEP) * VOLUME_STEP));
+}
+
 export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -168,7 +177,7 @@ export function continueWatching(
   const byId = new Map(items.map((i) => [i.id, i]));
   const latestPerMedia = new Map<string, ProgressEntry>();
   for (const entry of Object.values(progress)) {
-    if (entry.finished || entry.position < 5) continue;
+    if (entry.finished || entry.position < 5 || entry.hiddenFromContinue) continue;
     if (!byId.has(entry.mediaId)) continue;
     const prev = latestPerMedia.get(entry.mediaId);
     if (!prev || entry.updatedAt > prev.updatedAt) {

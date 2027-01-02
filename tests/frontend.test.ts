@@ -19,6 +19,8 @@ import {
   progressPercent,
   mediaCountLabel,
   formatRemaining,
+  snapVolume,
+  VOLUME_STEP,
 } from "../src/lib/format.ts";
 import { ACCENT_PRESETS, PROFILE_TONES, THEME_PROFILES, mixHex } from "../src/lib/theme.ts";
 import type { Episode, MediaSummary, ProgressEntry } from "../src/lib/types.ts";
@@ -145,8 +147,25 @@ test("continuar viendo ordena por progreso reciente y omite finalizados", () => 
   const list = continueWatching(media, progress);
   assert.deepEqual(list.map((c) => c.item.id), ["m2", "m1"]);
   assert.equal(latestUnfinishedForMedia(progress, "m1")?.position, 500);
+  // Quitar de «Continuar viendo» oculta el título sin borrar su progreso.
+  progress.m2.hiddenFromContinue = true;
+  assert.deepEqual(continueWatching(media, progress).map((c) => c.item.id), ["m1"]);
+  assert.equal(latestUnfinishedForMedia(progress, "m2")?.position, 400);
+  progress.m2.hiddenFromContinue = false;
   progress.m2.finished = true;
   assert.equal(continueWatching(media, progress)[0].item.id, "m1");
+});
+
+test("el volumen se redondea a saltos de 5 %", () => {
+  assert.equal(VOLUME_STEP, 5);
+  assert.equal(snapVolume(0), 0);
+  assert.equal(snapVolume(38), 40);
+  assert.equal(snapVolume(57), 55);
+  assert.equal(snapVolume(57.6), 60);
+  assert.equal(snapVolume(100), 100);
+  assert.equal(snapVolume(140), 100);
+  assert.equal(snapVolume(-10), 0);
+  assert.equal(snapVolume(Number.NaN), 0);
 });
 
 test("perfiles de color y paleta de acentos completos", () => {

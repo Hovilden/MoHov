@@ -71,6 +71,8 @@ Aumentar resolución, nitidez y claridad de contenido antiguo o de baja calidad 
 
 La primera compilación de una cadena GLSL en D3D11 puede tardar 1–3 s (Anime4K) o ~25–28 s (Cine · Nitidez, ArtCNN C4F16 DS) y provocar caídas puntuales; después queda en la caché de shaders de la GPU. Con Vulkan en NVIDIA, Cine compila en menos de un segundo incluso en frío. Desde 1.1.8 libmpv se ejecuta en un hilo dedicado con estado cacheado: aunque la compilación tarde (D3D11), la ventana no se congela. El modal **Diagnóstico del motor de video** (icono de actividad en el reproductor) muestra en vivo `vo`, API gráfica, `hwdec`, fps, cuadros descartados, resolución, códecs y shaders activos.
 
+Desde 1.2.0 la app Android reproduce el archivo original directamente desde el PC por Wi‑Fi (sin shaders ni decodificación en el servidor): el servidor local envía el video con `TCP_NODELAY` y bloques de 256 KiB, y el reproductor móvil añade paso automático a horizontal, controles táctiles propios y gestos de brillo (lado izquierdo) y volumen (lado derecho). La web móvil pide las miniaturas de episodios con `?gen=1` y el servidor extrae un fotograma con libmpv (o descarga la imagen del proveedor) si aún no existen.
+
 ## Cómo comparar
 
 1. Reproduce cualquier título (se abre en **Original** por defecto).

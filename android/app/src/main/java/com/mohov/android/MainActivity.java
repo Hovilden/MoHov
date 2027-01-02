@@ -1,18 +1,26 @@
 package com.mohov.android;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -62,6 +70,170 @@ public class MainActivity extends Activity {
     private TextView setupError;
     private String currentUrl;
     private String lastTried;
+    private boolean playerMode = false;
+    private float appBrightness = -1f;
+
+    /**
+     * Puente JavaScript → Android para el reproductor: orientación horizontal automática,
+     * pantalla completa inmersiva, brillo de la ventana y volumen multimedia del sistema.
+     * Los métodos se invocan desde el hilo de JavaScript del WebView; lo que toca la
+     * interfaz se ejecuta en el hilo principal con runOnUiThread.
+     */
+    public class NativeBridge {
+        @JavascriptInterface
+        public boolean isAndroidApp() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void setPlayerMode(final boolean active) {
+            runOnUiThread(() -> applyPlayerMode(active));
+        }
+
+        @JavascriptInterface
+        public void setOrientation(final String mode) {
+            runOnUiThread(() -> applyOrientation(mode));
+        }
+
+        @JavascriptInterface
+        public void setBrightness(final float value) {
+            runOnUiThread(() -> applyBrightness(value));
+        }
+
+        @JavascriptInterface
+        public float getBrightness() {
+            if (appBrightness >= 0f) return appBrightness;
+            try {
+                int sys = android.provider.Settings.System.getInt(
+                        getContentResolver(),
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                        128);
+                return Math.max(0.01f, Math.min(1f, sys / 255f));
+            } catch (Exception e) {
+                return 0.5f;
+            }
+        }
+
+        @JavascriptInterface
+        public void setVolume(final float value) {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            try {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                int index = Math.round(Math.max(0f, Math.min(1f, value)) * max);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0);
+            } catch (Exception e) {
+                // Algunos fabricantes restringen el volumen multimedia en segundo plano.
+            }
+        }
+
+        @JavascriptInterface
+        public float getVolume() {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return 0f;
+            try {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                if (max <= 0) return 0f;
+                return Math.max(0f, Math.min(1f, am.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) max));
+            } catch (Exception e) {
+                return 0f;
+            }
+        }
+
+        @JavascriptInterface
+        public void keepScreenOn(final boolean on) {
+            runOnUiThread(() -> {
+                if (on) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+    }
+
+    private void applyOrientation(String mode) {
+        int requested = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if ("landscape".equals(mode)) {
+            requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        } else if ("sensor".equals(mode)) {
+            requested = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+        } else if ("auto".equals(mode)) {
+            requested = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        }
+        try {
+            setRequestedOrientation(requested);
+        } catch (Exception e) {
+            // Algunos dispositivos ignoran el bloqueo de orientación.
+        }
+    }
+
+    /** Activa o desactiva el modo reproductor: horizontal, inmersivo y sin barra superior. */
+    private void applyPlayerMode(boolean active) {
+        playerMode = active;
+        if (active) {
+            applyOrientation("landscape");
+            if (topBar != null) topBar.setVisibility(View.GONE);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            applyImmersive(true);
+        } else {
+            applyOrientation("portrait");
+            if (topBar != null && (setupView == null || setupView.getVisibility() != View.VISIBLE)) {
+                topBar.setVisibility(View.VISIBLE);
+            }
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            applyImmersive(false);
+            applyBrightness(-1f);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyImmersive(boolean immersive) {
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                if (immersive) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                }
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (immersive) {
+                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            } else {
+                flags &= ~(View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            }
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    /** Brillo solo para la ventana de MoHov; un valor negativo restaura el brillo del sistema. */
+    private void applyBrightness(float value) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (value < 0f) {
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            appBrightness = -1f;
+        } else {
+            float clamped = Math.max(0.01f, Math.min(1f, value));
+            lp.screenBrightness = clamped;
+            appBrightness = clamped;
+        }
+        getWindow().setAttributes(lp);
+    }
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -161,7 +333,8 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        s.setUserAgentString(s.getUserAgentString() + " MoHovAndroid/1.0");
+        s.setUserAgentString(s.getUserAgentString() + " MoHovAndroid/1.2");
+        webView.addJavascriptInterface(new NativeBridge(), "MoHovNative");
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -303,6 +476,7 @@ public class MainActivity extends Activity {
 
     private void showSetup(String error) {
         hideLoading();
+        if (playerMode) applyPlayerMode(false);
         if (webView != null) webView.setVisibility(View.GONE);
         if (topBar != null) topBar.setVisibility(View.GONE);
         if (setupView != null) setupView.setVisibility(View.VISIBLE);
@@ -433,6 +607,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        if (playerMode) applyImmersive(true);
     }
 
     @Override

@@ -31,6 +31,7 @@ function Rail({
   progress,
   onOpen,
   onOpenCollection,
+  onDismiss,
   landscape,
   eagerFirst = false,
 }: {
@@ -41,6 +42,7 @@ function Rail({
   progress: Record<string, ProgressEntry>;
   onOpen: (id: string) => void;
   onOpenCollection?: (id: string) => void;
+  onDismiss?: (item: MediaSummary) => void;
   landscape?: boolean;
   eagerFirst?: boolean;
 }) {
@@ -102,7 +104,15 @@ function Rail({
           : (items ?? []).map((item, idx) => {
               const entry = latestUnfinishedForMedia(progress, item.id);
               if (landscape && entry) {
-                return <LandscapeCard key={`${item.id}-${entry.episodeId || "m"}`} item={item} entry={entry} onOpen={onOpen} />;
+                return (
+                  <LandscapeCard
+                    key={`${item.id}-${entry.episodeId || "m"}`}
+                    item={item}
+                    entry={entry}
+                    onOpen={onOpen}
+                    onDismiss={onDismiss ? () => onDismiss(item) : undefined}
+                  />
+                );
               }
               return (
                 <PosterCard
@@ -175,7 +185,7 @@ function HomeSkeleton({ scanning, message }: { scanning: boolean; message?: stri
 }
 
 export function HomeView() {
-  const { library, settings, openDetail, openCollection, playItem, navigate, scanning } = useApp();
+  const { library, settings, openDetail, openCollection, playItem, navigate, scanning, dismissContinue, notify } = useApp();
   const { items, progress } = library;
 
   const featured = useMemo(() => pickFeatured(items), [items]);
@@ -313,6 +323,11 @@ export function HomeView() {
           onOpen={(id) => {
             const entry = continueList.find((c) => c.item.id === id);
             void playItem(id, { episodeId: entry?.entry.episodeId ?? null });
+          }}
+          onDismiss={(item) => {
+            void dismissContinue(item.id)
+              .then(() => notify(`«${item.title}» se quitó de Continuar viendo. Puedes retomarlo desde su ficha.`, "success"))
+              .catch(() => undefined);
           }}
           landscape
         />

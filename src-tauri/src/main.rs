@@ -57,6 +57,7 @@ fn main() {
             commands::save_progress,
             commands::player_save_progress,
             commands::set_watched,
+            commands::dismiss_continue_watching,
             commands::rate_media,
             commands::add_online_history,
             commands::delete_media,

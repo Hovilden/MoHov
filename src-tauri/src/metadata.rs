@@ -896,6 +896,46 @@ pub fn save_episode_cache(path: &Path, cache: &HashMap<String, Vec<ProviderEpiso
     write_atomic(path, &raw)
 }
 
+/// Descarga como caché temporal la imagen de un episodio desde el proveedor de
+/// metadatos (Cinemeta/Metahub o TVmaze). Se usa cuando no hay miniatura local ni
+/// se pudo extraer un fotograma del video (p. ej. peticiones de la app Android).
+pub fn download_provider_episode_still(
+    episode_cache_file: &Path,
+    stills_dir: &Path,
+    item: &crate::models::MediaItem,
+    season: i32,
+    episode: i32,
+    episode_id: &str,
+) -> Option<String> {
+    let client = http_client().ok()?;
+    let key = episode_cache_key(item);
+    let mut cache = load_episode_cache(episode_cache_file);
+    let mut list = cache
+        .get(&key)
+        .or_else(|| cache.get(&item.id))
+        .cloned()
+        .unwrap_or_default();
+    let has_image = list
+        .iter()
+        .any(|p| p.image.as_deref().map(|u| u.starts_with("http")).unwrap_or(false));
+    if !has_image {
+        if let Ok(fetched) = fetch_series_provider_episodes(&client, item) {
+            if fetched
+                .iter()
+                .any(|p| p.image.as_deref().map(|u| u.starts_with("http")).unwrap_or(false))
+            {
+                cache.insert(key, fetched.clone());
+                cache.insert(item.id.clone(), fetched.clone());
+                let _ = save_episode_cache(episode_cache_file, &cache);
+                list = fetched;
+            }
+        }
+    }
+    let pe = list.iter().find(|p| p.season == season && p.episode == episode)?;
+    let url = pe.image.as_deref().filter(|u| u.starts_with("http"))?;
+    download_image(&client, url, stills_dir, episode_id, "still")
+}
+
 fn is_generic_episode_title(title: &str) -> bool {
     let t = title.trim().to_lowercase();
     if t.is_empty() {

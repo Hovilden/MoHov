@@ -4,7 +4,7 @@ import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, Database, Eye, Eye
 import { useApp } from "../AppContext";
 import { api } from "../lib/api";
 import { Modal, Segmented, Toggle } from "../components/Modal";
-import { formatRuntime } from "../lib/format";
+import { formatRuntime, snapVolume, VOLUME_STEP } from "../lib/format";
 import { ACCENT_PRESETS, PROFILE_TONES, THEME_PROFILES } from "../lib/theme";
 import type { AppearanceSettings, FolderKind, LibraryFolder, ServerStatus, SettingsTab } from "../lib/types";
 
@@ -815,16 +815,17 @@ function PlaybackTab() {
               type="range"
               min={0}
               max={100}
-              step={1}
-              value={Math.round(settings.volume)}
+              step={VOLUME_STEP}
+              value={snapVolume(settings.volume)}
               onChange={(e) => {
-                const v = Number(e.target.value);
+                const v = snapVolume(Number(e.target.value));
                 void setDefaultVolume(v);
               }}
-              style={{ ["--range-progress" as string]: `${settings.volume}%` }}
+              style={{ ["--range-progress" as string]: `${snapVolume(settings.volume)}%` }}
               aria-label="Volumen predeterminado"
+              aria-valuetext={`${snapVolume(settings.volume)} %`}
             />
-            <span className="range-value">{Math.round(settings.volume)}%</span>
+            <span className="range-value">{snapVolume(settings.volume)}%</span>
           </div>
         </div>
       </section>

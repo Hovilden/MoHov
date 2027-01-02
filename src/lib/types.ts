@@ -105,6 +105,8 @@ export interface ProgressEntry {
   duration: number;
   updatedAt: number;
   finished: boolean;
+  /** El usuario lo quitó de «Continuar viendo»; el progreso se conserva. */
+  hiddenFromContinue?: boolean;
 }
 
 export interface JellyfinReport {

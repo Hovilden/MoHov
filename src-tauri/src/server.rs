@@ -132,6 +132,9 @@ fn accept_loop(listener: TcpListener, app: AppHandle, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((mut stream, _peer)) => {
+                // Sin Nagle: los bloques grandes de video salen seguidos por Wi-Fi sin
+                // esperas de confirmación (antes el streaming por LAN iba a tirones).
+                let _ = stream.set_nodelay(true);
                 // Límite de conexiones simultáneas: evita acumular hilos si un cliente
                 // abre muchas conexiones lentas o colgadas.
                 let active = ACTIVE_CONNECTIONS.fetch_add(1, Ordering::SeqCst) + 1;
@@ -273,6 +276,11 @@ fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
 }
 
 fn handle_connection(mut stream: TcpStream, app: &AppHandle) -> io::Result<()> {
+    // El listener es no bloqueante; en Windows el socket aceptado puede heredar ese
+    // modo. Sin volver a bloqueante, write_all devuelve WouldBlock en cuanto se llena
+    // el búfer de envío y la conexión se cortaba a mitad de una imagen o de un video
+    // (el reproductor tenía que reconectar y parecía lento por Wi-Fi).
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let reader_stream = stream.try_clone()?;
@@ -377,7 +385,15 @@ fn handle_connection(mut stream: TcpStream, app: &AppHandle) -> io::Result<()> {
         },
         ("GET" | "HEAD", p) if p.starts_with("/img/") => {
             let state = app.state::<AppState>();
-            match resolve_image(&state, p) {
+            // La web móvil pide las miniaturas de episodios con `?gen=1`: si el episodio
+            // aún no tiene miniatura, el servidor extrae un fotograma del video (o, si
+            // falla, descarga la imagen del proveedor) y la deja en caché temporal.
+            let img = if p.starts_with("/img/e/") && query_has_flag(query, "gen") {
+                resolve_episode_still(&state, p, true)
+            } else {
+                resolve_image(&state, p)
+            };
+            match img {
                 Some(img) => serve_file(
                     &mut stream,
                     &method,
@@ -430,33 +446,117 @@ fn apk_path(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
+/// `true` si la query contiene `clave=1`, `clave=true` o solo `clave`.
+fn query_has_flag(query: &str, key: &str) -> bool {
+    query.split('&').any(|part| {
+        let (k, v) = match part.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (part, "1"),
+        };
+        k == key && matches!(v, "1" | "true" | "yes")
+    })
+}
+
 fn resolve_image(state: &AppState, path: &str) -> Option<PathBuf> {
     let rest = path.strip_prefix("/img/")?;
     let (kind, id) = rest.split_once('/')?;
     let id = id.split('/').next().unwrap_or(id);
-    let lib = state.library.lock().ok()?;
     match kind {
         "m" | "b" => {
+            let lib = state.library.lock().ok()?;
             let item = lib.items.iter().find(|i| i.id == id)?;
             let src = if kind == "m" { item.poster.as_ref() } else { item.backdrop.as_ref().or(item.poster.as_ref()) }?;
             let p = PathBuf::from(src);
             p.is_file().then_some(p)
         }
-        "e" => {
-            for item in &lib.items {
-                if let Some(ep) = item.episodes.iter().find(|e| e.id == id) {
-                    if let Some(still) = ep.still.as_ref().filter(|s| Path::new(s).is_file()) {
-                        return Some(PathBuf::from(still));
-                    }
-                    if let Some(poster) = item.poster.as_ref().filter(|s| Path::new(s).is_file()) {
-                        return Some(PathBuf::from(poster));
-                    }
-                }
-            }
-            None
-        }
+        "e" => resolve_episode_still(state, path, false),
         _ => None,
     }
+}
+
+/// Resuelve la miniatura de un episodio. Si no existe y `allow_generate` está activo,
+/// intenta primero extraer un fotograma del video local (caché en `episode-stills`) y,
+/// si no puede, descarga la imagen del proveedor como caché temporal. Como último
+/// recurso devuelve el póster de la serie.
+fn resolve_episode_still(state: &AppState, path: &str, allow_generate: bool) -> Option<PathBuf> {
+    let rest = path.strip_prefix("/img/e/")?;
+    let id = rest.split('/').next().unwrap_or(rest);
+    let found = {
+        let lib = state.library.lock().ok()?;
+        let mut found = None;
+        for item in &lib.items {
+            if let Some(ep) = item.episodes.iter().find(|e| e.id == id) {
+                found = Some((
+                    ep.still.as_ref().map(PathBuf::from).filter(|p| p.is_file()),
+                    item.poster.as_ref().map(PathBuf::from).filter(|p| p.is_file()),
+                    ep.file_path.clone(),
+                    ep.runtime_min,
+                ));
+                break;
+            }
+        }
+        found
+    };
+    let (existing, poster, file_path, runtime_min) = found?;
+    if let Some(p) = existing {
+        return Some(p);
+    }
+    if allow_generate {
+        let mut generated: Option<String> = None;
+        if let Some(file) = file_path.filter(|p| Path::new(p).is_file()) {
+            if let Ok(out) = crate::stills::extract_mid_frame(
+                Path::new(&file),
+                runtime_min,
+                &state.paths.episode_stills_dir,
+                id,
+            ) {
+                generated = Some(out);
+            }
+        }
+        if generated.is_none() {
+            // Respaldo: imagen del proveedor (Cinemeta/Metahub o TVmaze) como caché temporal.
+            let item = state.library.lock().ok().and_then(|lib| {
+                lib.items
+                    .iter()
+                    .find(|i| i.episodes.iter().any(|e| e.id == id))
+                    .cloned()
+            });
+            if let Some(item) = item {
+                if let Some(ep) = item.episodes.iter().find(|e| e.id == id) {
+                    generated = crate::metadata::download_provider_episode_still(
+                        &state.paths.episode_cache_file,
+                        &state.paths.episode_stills_dir,
+                        &item,
+                        ep.season,
+                        ep.episode,
+                        id,
+                    );
+                }
+            }
+        }
+        if let Some(out) = generated {
+            if let Ok(mut lib) = state.library.lock() {
+                let item_id = lib
+                    .items
+                    .iter()
+                    .find(|i| i.episodes.iter().any(|e| e.id == id))
+                    .map(|i| i.id.clone());
+                if let Some(item_id) = item_id {
+                    if let Some(it) = lib.items.iter_mut().find(|i| i.id == item_id) {
+                        if let Some(e) = it.episodes.iter_mut().find(|e| e.id == id) {
+                            e.still = Some(out.clone());
+                        }
+                    }
+                    let _ = crate::config::save_library(&state.paths, &lib);
+                }
+            }
+            let p = PathBuf::from(out);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    poster
 }
 
 fn resolve_video(state: &AppState, path: &str) -> Option<PathBuf> {
@@ -485,6 +585,23 @@ fn resolve_video(state: &AppState, path: &str) -> Option<PathBuf> {
     }
 }
 
+/// Copia hasta `length` bytes en bloques grandes (256 KiB). Con `TCP_NODELAY` y
+/// bloques amplios el streaming por Wi-Fi aprovecha todo el ancho de banda disponible
+/// (el `io::copy` de 8 KiB con Nagle iba lento y a tirones en LAN).
+fn copy_stream(reader: &mut impl Read, writer: &mut impl Write, mut remaining: u64) -> io::Result<()> {
+    let mut buf = vec![0u8; 256 * 1024];
+    while remaining > 0 {
+        let want = remaining.min(buf.len() as u64) as usize;
+        let n = reader.read(&mut buf[..want])?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n])?;
+        remaining -= n as u64;
+    }
+    Ok(())
+}
+
 /// Sirve un archivo estático en streaming (sin cargarlo entero en memoria).
 fn serve_file(
     stream: &mut TcpStream,
@@ -504,7 +621,7 @@ fn serve_file(
     headers.extend(extra.iter().cloned());
     write_head(stream, 200, &headers)?;
     if method != "HEAD" && len > 0 {
-        io::copy(&mut f, stream)?;
+        copy_stream(&mut f, stream, len)?;
     }
     stream.flush()
 }
@@ -544,8 +661,7 @@ fn serve_video(stream: &mut TcpStream, method: &str, file: &Path, range_header: 
     write_head(stream, code, &headers)?;
     if method != "HEAD" && length > 0 {
         f.seek(SeekFrom::Start(start))?;
-        let mut limited = f.take(length);
-        io::copy(&mut limited, stream)?;
+        copy_stream(&mut f, stream, length)?;
     }
     stream.flush()
 }
@@ -629,6 +745,7 @@ fn library_json(state: &AppState) -> String {
                 "position": p.position,
                 "duration": p.duration,
                 "finished": p.finished,
+                "hiddenFromContinue": p.hidden_from_continue,
                 "updatedAt": p.updated_at,
             })
         })
@@ -661,5 +778,47 @@ mod tests {
     fn decodes_percent_encoding() {
         assert_eq!(percent_decode("/stream/e/ep_abc"), "/stream/e/ep_abc");
         assert_eq!(percent_decode("/a%20b"), "/a b");
+    }
+
+    #[test]
+    fn serves_large_file_completely() {
+        use std::io::Read as _;
+        let dir = std::env::temp_dir().join(format!("mohov_srv_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.jpg");
+        let data: Vec<u8> = (0..900_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let p2 = path.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_nodelay(true);
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).unwrap();
+            serve_file(&mut stream, "GET", &p2, "image/jpeg", "public, max-age=3600", &[]).map_err(|e| e.to_string())
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"GET /img HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).unwrap();
+        let r = server.join().unwrap();
+        let sep = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let body = &resp[sep + 4..];
+        println!("serve_file result: {:?}, body len: {}, expected: {}", r, body.len(), data.len());
+        assert_eq!(body.len(), data.len());
+        assert_eq!(body, &data[..]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_still_generation_flag() {
+        assert!(query_has_flag("gen=1", "gen"));
+        assert!(query_has_flag("foo=bar&gen=true", "gen"));
+        assert!(query_has_flag("gen", "gen"));
+        assert!(!query_has_flag("", "gen"));
+        assert!(!query_has_flag("gen=0", "gen"));
+        assert!(!query_has_flag("other=1", "gen"));
+        assert!(!query_has_flag("xgen=1", "gen"));
     }
 }

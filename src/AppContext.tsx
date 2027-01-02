@@ -44,6 +44,8 @@ export interface AppContextValue {
   completeMetadata: () => Promise<ScanResult>;
   openSettings: (tab?: SettingsTab) => void;
   mergeProgress: (entry: ProgressEntry | null) => void;
+  /** Quita un título de «Continuar viendo» sin borrar su progreso. */
+  dismissContinue: (mediaId: string) => Promise<void>;
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

@@ -1,9 +1,31 @@
 # Historial de cambios de MoHov
 
-Todas las modificaciones relevantes de MoHov hasta la versión **1.1.2**.
+Todas las modificaciones relevantes de MoHov hasta la versión **1.2.0**.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 
-## [1.1.8] — 1 de enero de 2027 (versión actual)
+## [1.2.0] — 2 de enero de 2027 (versión actual)
+
+### Android, servidor local y streaming
+
+- **Causa real de la lentitud y de las miniaturas rotas por Wi-Fi**: el listener del servidor es no bloqueante y en Windows el socket aceptado heredaba ese modo. `write_all` devolvía `WouldBlock` en cuanto se llenaba el búfer de envío y la conexión se cerraba a mitad de respuesta: las imágenes de más de ~512 KiB llegaban truncadas (el `<img>` fallaba y Android mostraba el póster de respaldo) y el reproductor tenía que reconectar y pedir otro rango una y otra vez. Ahora `handle_connection` devuelve el socket a modo bloqueante, el aceptador activa `TCP_NODELAY` y los archivos se envían en bloques de 256 KiB (`copy_stream`) en lugar de 8 KiB. Medido en el PC: 12/12 descargas completas de un póster de 854 914 bytes incluso con un cliente lento (antes se cortaban en 524 288/786 432 bytes) y ~460–1080 MB/s en loopback/LAN frente a ~200 MB/s.
+- **Miniaturas de episodios al vuelo (`/img/e/<id>?gen=1`)**: si el episodio ya tiene miniatura se sirve al instante; si falta, el servidor extrae un fotograma del punto medio del video con libmpv (`vo=image`, caché en `cache/episode-stills`) y, si no puede (archivo ausente o no decodificable), descarga la imagen del proveedor (Cinemeta/Metahub o TVmaze) como caché temporal. La ruta extraída se guarda en la biblioteca para que el escritorio también la reutilice. La web móvil pide todas las miniaturas con `gen=1`.
+- **Reproductor Android táctil**: nuevo puente JavaScript `MoHovNative` en `MainActivity` (orientación, pantalla completa inmersiva, brillo de ventana, volumen multimedia del sistema, mantener pantalla encendida). Al reproducir, la app pasa automáticamente a **horizontal** a pantalla completa (sin barra superior ni barras del sistema) y al salir vuelve a vertical y restaura el brillo. La web móvil estrena controles propios (reproducir/pausar, ±10 s, barra de búsqueda, tiempos, silencio) que se ocultan solos, y **gestos**: deslizar en el lado izquierdo ajusta el **brillo**, en el derecho el **volumen**, y en horizontal busca; un toque muestra u oculta los controles. Un HUD central muestra el porcentaje o el tiempo mientras se ajusta. En un navegador normal sin la app (sin puente nativo) los mismos gestos funcionan con `video.volume` y filtro CSS de brillo.
+- **Atrás y segundo plano**: el botón Atrás físico sigue cerrando reproductor/ficha y el puente restaura brillo, orientación y volumen; al pasar a segundo plano se pausa el video. User-Agent `MoHovAndroid/1.2`; el manifiesto fija la biblioteca en vertical (`portrait`).
+- **«Continuar viendo» en Android**: respeta los títulos quitados desde el escritorio (`hiddenFromContinue`) y muestra las miniaturas de episodios con `gen=1`.
+
+### Escritorio
+
+- **Volumen sin rebote y en saltos de 5 %**: los sondeos en vuelo ya no pisan el valor optimista del deslizador (`volumeEpochRef`, `pendingVolumeRef` y `sentVolumeRef`); hacer clic o arrastrar durante la reproducción mantiene un único valor estable y `config.json` guarda el volumen final tras el antirrebote de 110 ms. El deslizador usa `step=5` y `snapVolume` (también en Configuración → Reproducción), el volumen heredado se normaliza al abrir el reproductor (p. ej. 57 → 55) y junto al deslizador se muestra siempre la lectura numérica (`55 %`, `0 %` si está silenciado).
+- **Sin transparencia al entrar, salir o terminar un medio**: `PlayerView` avisa a `App` cuando el video nativo está realmente detrás (`is-player-live`). `.app-frame.is-player` es opaco (`#07070b`) durante la carga, el diagnóstico, la pantalla de fin y la salida; solo se vuelve transparente con la sesión activa, con duración y sin pantalla de fin. Al salir se pinta primero el fondo opaco con el velo «Volviendo…» (doble `requestAnimationFrame`), después se detiene la superficie y se vuelve a la vista anterior; al terminar el medio se pinta la pantalla de fin opaca antes de ocultar el video. Se elimina el hueco transparente con el escritorio visible.
+- **Quitar de «Continuar viendo»**: botón `×` en la esquina de cada tarjeta del carril y opción «Quitar de Continuar viendo» en su menú de tres puntos. El nuevo comando `dismiss_continue_watching(mediaId)` marca `hiddenFromContinue` en todas las entradas de progreso del título, conserva su posición, su estado visto y su ficha de historial, y notifica la biblioteca; el carril y la web móvil dejan de mostrar el título. Si se vuelve a reproducir, el siguiente guardado de progreso limpia la marca y reaparece. El campo nuevo de `ProgressEntry` es compatible con bibliotecas antiguas (`serde(default)`).
+- **Pruebas nuevas**: `serves_large_file_completely` y `detects_still_generation_flag` en `server.rs`, `dismissing_continue_keeps_progress_and_reappears_when_played_again` en `library.rs`, y para `snapVolume` y las entradas ocultas de «Continuar viendo» en el frontend.
+
+### Versión y documentación
+
+- Versión **1.2.0** en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` y Android (`versionName 1.2.0`, `versionCode 10`).
+- README, `docs/ARQUITECTURA.md`, `docs/PRUEBAS.md`, `docs/MEJORA_GRAFICA.md` y capturas actualizados; instalador `MoHov_1.2.0_x64-setup.exe` y APK regenerados. La versión instalada en el equipo permanece en 1.1.8.
+
+## [1.1.8] — 1 de enero de 2027
 
 ### Estabilidad del reproductor al cambiar la mejora gráfica (congelamiento con Cine · Nitidez)
 - **Causa reproducida y medida**: al elegir Cine · Nitidez con la caché de shaders fría, `vo=gpu-next` sobre D3D11 compila las 7 pasadas de `ArtCNN_C4F16_DS.glsl` a DXBC y tarda ~25–28 s (4–6 s por pasada). El cambio se hacía con tres órdenes síncronas (`change-list clr` + dos `append`) y el sondeo de estado (4 veces/s) ejecutaba comandos Tauri síncronos en el hilo principal: al quedar libmpv ocupado compilando, el hilo principal se bloqueaba esperando el lock del reproductor y la ventana aparecía como «No responde» durante ~18–20 s (71/173 muestras con `IsHungAppWindow`, ventana colgada), obligando a cerrar la app.

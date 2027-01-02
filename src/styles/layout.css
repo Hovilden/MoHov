@@ -6,7 +6,13 @@
   background: var(--app-bg);
   overflow: hidden;
 }
+/* El reproductor mantiene la ventana opaca mientras carga, al salir y en pantallas
+   de fin/diagnóstico; solo se vuelve transparente cuando el video nativo ya está
+   detrás (la superficie se coloca justo detrás de esta ventana). */
 .app-frame.is-player {
+  background: #07070b;
+}
+.app-frame.is-player.is-player-live {
   background: transparent;
 }
 

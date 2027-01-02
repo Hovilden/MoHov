@@ -205,6 +205,10 @@ pub struct ProgressEntry {
     pub duration: f64,
     pub updated_at: i64,
     pub finished: bool,
+    /// El usuario quitó este título de «Continuar viendo» sin borrar su progreso.
+    /// Se limpia automáticamente la próxima vez que se guarda progreso del título.
+    #[serde(default)]
+    pub hidden_from_continue: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

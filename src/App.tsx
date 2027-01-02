@@ -3,7 +3,7 @@ import { TriangleAlert as AlertTriangle, LoaderCircle, RefreshCw } from "@keylin
 import { AppContext, type AppContextValue, type PlayOpts } from "./AppContext";
 import { api, onLibraryUpdated, onScanProgress, onWindowShown } from "./lib/api";
 import { applyAppearance, watchSystemTheme } from "./lib/theme";
-import { findResumeEpisode, isAnimeGenres } from "./lib/format";
+import { findResumeEpisode, isAnimeGenres, snapVolume } from "./lib/format";
 import {
   forgetScroll,
   forgetSeason,
@@ -49,6 +49,9 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [playback, setPlayback] = useState<{ item: MediaItem; request: PlaybackRequest } | null>(null);
   const [playerFullscreen, setPlayerFullscreen] = useState(false);
+  // Solo con el video nativo realmente visible detrás se vuelve transparente la
+  // ventana; así nunca se ve el escritorio al entrar, salir o cargar el reproductor.
+  const [playerLive, setPlayerLive] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
 
@@ -259,7 +262,10 @@ export default function App() {
   const openSettings = useCallback((tab?: SettingsTab) => navigate({ name: "settings", tab }), [navigate]);
 
   useEffect(() => {
-    if (route.name !== "player") setPlayerFullscreen(false);
+    if (route.name !== "player") {
+      setPlayerFullscreen(false);
+      setPlayerLive(false);
+    }
   }, [route.name]);
 
   // ── Memoria de desplazamiento por ruta ──
@@ -345,7 +351,7 @@ export default function App() {
     async (volume: number) => {
       const current = settingsRef.current;
       if (!current) return;
-      const v = Math.max(0, Math.min(100, volume));
+      const v = snapVolume(volume);
       const next: AppSettings = { ...current, volume: v };
       settingsRef.current = next;
       setSettings(next);
@@ -386,6 +392,20 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const dismissContinue = useCallback(
+    async (mediaId: string) => {
+      try {
+        const payload = await api.dismissContinue(mediaId);
+        setLibrary(payload);
+        libraryRef.current = payload;
+      } catch (err) {
+        notify(String(err), "error");
+        throw err;
+      }
+    },
+    [notify],
+  );
 
   // ── Reproducción ──
   const playItem = useCallback(
@@ -481,6 +501,7 @@ export default function App() {
       completeMetadata,
       openSettings,
       mergeProgress,
+      dismissContinue,
     };
   }, [
     boot,
@@ -507,6 +528,7 @@ export default function App() {
     completeMetadata,
     openSettings,
     mergeProgress,
+    dismissContinue,
   ]);
 
   if (fatal) {
@@ -540,15 +562,21 @@ export default function App() {
 
   return (
     <AppContext.Provider value={ctxValue}>
-      <div className={`app-frame ${isPlayer ? "is-player" : ""} ${isPlayer && playerFullscreen ? "player-fullscreen" : ""}`}>
+      <div
+        className={`app-frame ${isPlayer ? "is-player" : ""} ${isPlayer && playerLive ? "is-player-live" : ""} ${
+          isPlayer && playerFullscreen ? "player-fullscreen" : ""
+        }`}
+      >
         {isPlayer ? (
           <PlayerView
             playback={playback!}
             onBack={() => {
+              setPlayerLive(false);
               setPlayerFullscreen(false);
               goBack();
             }}
             onFullscreenChange={setPlayerFullscreen}
+            onVideoLiveChange={setPlayerLive}
           />
         ) : (
           <>

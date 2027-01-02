@@ -647,6 +647,7 @@ pub fn save_progress_for(
         duration,
         updated_at: unix_now(),
         finished,
+        hidden_from_continue: false,
     };
     lib.progress.insert(key, entry.clone());
     crate::history::sync_after_progress(&state.paths.history_images_dir, &mut lib, media_id);
@@ -722,6 +723,7 @@ pub fn set_watched(
                     duration: 1.0,
                     updated_at: unix_now(),
                     finished: true,
+                    hidden_from_continue: false,
                 },
             );
         } else {
@@ -733,6 +735,33 @@ pub fn set_watched(
     let payload = build_payload(state);
     emit_library(app, &payload);
     Ok(payload)
+}
+
+/// Quita un título de «Continuar viendo» sin borrar su progreso ni marcarlo como visto.
+/// Se ocultan todas sus entradas (película o cualquier episodio de la serie); si el
+/// usuario vuelve a reproducirlo, el siguiente guardado de progreso lo hace reaparecer.
+pub fn dismiss_continue(
+    app: &AppHandle,
+    state: &AppState,
+    media_id: &str,
+) -> Result<LibraryPayload, String> {
+    let payload = dismiss_continue_in_state(state, media_id)?;
+    emit_library(app, &payload);
+    Ok(payload)
+}
+
+/// Lógica de `dismiss_continue` sin notificar a la interfaz (testable sin AppHandle).
+pub fn dismiss_continue_in_state(state: &AppState, media_id: &str) -> Result<LibraryPayload, String> {
+    {
+        let mut lib = state.library.lock().map_err(|_| "Biblioteca bloqueada".to_string())?;
+        for entry in lib.progress.values_mut() {
+            if entry.media_id == media_id {
+                entry.hidden_from_continue = true;
+            }
+        }
+        save_library(&state.paths, &lib)?;
+    }
+    Ok(build_payload(state))
 }
 
 // ───────────────────────── Historial, calificaciones y borrado ─────────────────────────
@@ -1231,6 +1260,27 @@ mod tests {
         assert_eq!(saved.volume, 55.0, "el volumen del reproductor no debe sobrescribirse");
         assert!(saved.first_run_done);
         assert_eq!(state.settings.lock().unwrap().volume, 55.0);
+        let _ = std::fs::remove_dir_all(&state.paths.data_dir);
+    }
+
+    #[test]
+    fn dismissing_continue_keeps_progress_and_reappears_when_played_again() {
+        let state = test_app_state("dismiss");
+        save_progress_for(&state, "sr_test", Some("ep1"), "Serie · T1 E1", 120.0, 1200.0).unwrap();
+        save_progress_for(&state, "sr_test", Some("ep2"), "Serie · T1 E2", 60.0, 1200.0).unwrap();
+        save_progress_for(&state, "mv_other", None, "Otra", 30.0, 100.0).unwrap();
+        let payload = dismiss_continue_in_state(&state, "sr_test").unwrap();
+        let sr: Vec<_> = payload.progress.values().filter(|p| p.media_id == "sr_test").collect();
+        assert_eq!(sr.len(), 2, "el progreso se conserva");
+        assert!(sr.iter().all(|p| p.hidden_from_continue && !p.finished));
+        assert_eq!(sr.iter().find(|p| p.episode_id.as_deref() == Some("ep2")).unwrap().position, 60.0);
+        // Otra película no se ve afectada.
+        assert!(!payload.progress.values().find(|p| p.media_id == "mv_other").unwrap().hidden_from_continue);
+        // Al volver a reproducir el título, el nuevo progreso vuelve a mostrarlo.
+        save_progress_for(&state, "sr_test", Some("ep2"), "Serie · T1 E2", 90.0, 1200.0).unwrap();
+        let again = state.library.lock().unwrap().progress.get("ep2").cloned().unwrap();
+        assert!(!again.hidden_from_continue);
+        assert_eq!(again.position, 90.0);
         let _ = std::fs::remove_dir_all(&state.paths.data_dir);
     }
 }

@@ -1155,6 +1155,42 @@ html[data-theme="light"] .segmented button.active {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   transition: opacity 0.16s ease, background 0.16s ease, transform 0.16s ease;
 }
+.landscape-dismiss {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(8, 8, 12, 0.66);
+  color: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 0.16s ease, background 0.16s ease, transform 0.16s ease, color 0.16s ease;
+}
+.landscape-card:hover .landscape-dismiss,
+.landscape-card:focus-within .landscape-dismiss {
+  opacity: 1;
+  transform: none;
+}
+.landscape-dismiss:hover,
+.landscape-dismiss:focus-visible {
+  background: rgba(var(--accent-rgb), 0.94);
+  color: #fff;
+  outline: none;
+}
+@media (hover: none) {
+  .landscape-dismiss {
+    opacity: 1;
+    transform: none;
+  }
+}
 .poster-card:hover .card-menu-trigger,
 .poster-card:focus-within .card-menu-trigger,
 .landscape-card:hover .card-menu-trigger,
